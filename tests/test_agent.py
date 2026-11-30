@@ -1,0 +1,89 @@
+import json
+
+from verdict_agent import run_agent
+
+
+CLAUSES = [
+    {"kind": "coverage", "quote": "Покрывается ущерб от града. Лимит выплаты 100 000 руб. Франшиза 15 000 руб.", "source": {"page": 1, "clause_number": "2.1"}, "limit_rub": 100000, "deductible_rub": 15000},
+    {"kind": "exclusion", "quote": "Естественный износ не покрывается.", "source": {"page": 1, "clause_number": "3.1"}, "limit_rub": None, "deductible_rub": None},
+]
+
+
+class FakeModel:
+    def __init__(self, response):
+        self.response = response
+
+    def invoke(self, messages):
+        if isinstance(self.response, Exception):
+            raise self.response
+        if "проверка фактов" in messages[0].content.lower():
+            return type("Response", (), {"content": json.dumps({"facts": [{"fact": "Факт установлен", "status": "confirmed"}], "reason": "Факты известны"})})()
+        return type("Response", (), {"content": self.response})()
+
+
+def response(status, outcome=None, index=None, reason="Объяснение"):
+    return json.dumps({"status": status, "outcome": outcome, "clause_index": index, "reason": reason})
+
+
+def test_payout_copies_evidence():
+    result = run_agent("hail", "Град повредил автомобиль", CLAUSES, FakeModel(response("decided", "payout", 0)))
+    assert result["verdict"]["quote"] == CLAUSES[0]["quote"]
+    assert result["verdict"]["source"] == CLAUSES[0]["source"]
+    assert result["verdict"]["limit_rub"] == 100000
+
+
+def test_exclusion_and_uncertain():
+    denied = run_agent("wear", "Износ", CLAUSES, FakeModel(response("decided", "denied", 1)))
+    assert denied["verdict"]["outcome"] == "denied"
+    assert denied["verdict"]["quote"] == CLAUSES[1]["quote"]
+    unknown = run_agent("theft", "Угон", CLAUSES, FakeModel(response("insufficient_evidence")))
+    assert unknown["status"] == "insufficient_evidence" and unknown["verdict"] is None
+
+
+def test_invalid_or_unavailable_model_has_no_verdict():
+    for model in [FakeModel("не JSON"), FakeModel(response("decided", "payout", 99)), FakeModel(RuntimeError("secret"))]:
+        result = run_agent("hail", "Град", CLAUSES, model)
+        assert result["status"] == "error" and result["verdict"] is None
+        assert "secret" not in result["message"]
+
+
+def test_denial_must_cite_exclusion_and_payout_coverage():
+    result = run_agent("hail", "Град", CLAUSES, FakeModel(response("decided", "payout", 1)))
+    assert result["status"] == "error" and result["verdict"] is None
+
+
+def test_missing_source_is_not_accepted():
+    bad_clause = {**CLAUSES[0], "source": {"page": 0}}
+    result = run_agent("hail", "Град", [bad_clause], FakeModel(response("decided", "payout", 0)))
+    assert result["status"] == "error" and result["verdict"] is None
+
+
+def test_model_receives_instruction_about_missing_facts():
+    class InspectModel:
+        def invoke(self, messages):
+            instruction = messages[0].content
+            assert "Неизвестный факт нельзя считать ни подтверждённым, ни опровергнутым" in instruction
+            assert "insufficient_evidence" in instruction
+            return type("Response", (), {"content": response("insufficient_evidence")})()
+
+    assert run_agent("hail", "Неизвестны важные факты", CLAUSES, InspectModel())["status"] == "insufficient_evidence"
+
+
+def test_unknown_fact_blocks_verdict_and_invalid_check_returns_error():
+    class TwoResponses:
+        def __init__(self, check):
+            self.check = check
+            self.calls = 0
+
+        def invoke(self, messages):
+            self.calls += 1
+            content = response("decided", "payout", 0) if self.calls == 1 else self.check
+            return type("Response", (), {"content": content})()
+
+    unknown = json.dumps({"facts": [{"fact": "Состояние водителя", "status": "unknown"}], "reason": "Состояние водителя неизвестно"}, ensure_ascii=False)
+    result = run_agent("hail", "Состояние неизвестно", CLAUSES, TwoResponses(unknown))
+    assert result["status"] == "insufficient_evidence" and result["verdict"] is None
+    assert "Состояние водителя" in result["message"]
+    for bad in ["не JSON", json.dumps({"facts": [], "reason": "ok"}), json.dumps({"facts": [{"fact": "x", "status": "maybe"}], "reason": "ok"})]:
+        result = run_agent("hail", "факты", CLAUSES, TwoResponses(bad))
+        assert result["status"] == "error" and result["verdict"] is None
