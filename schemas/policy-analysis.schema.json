@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Clause": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "coverage",
+            "limit",
+            "exclusion"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "quote": {
+          "pattern": "\\S",
+          "title": "Quote",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/SourceReference"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Limit"
+        }
+      },
+      "required": [
+        "kind",
+        "quote",
+        "source"
+      ],
+      "title": "Clause",
+      "type": "object"
+    },
+    "ClauseFragment": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "pattern": "\\S",
+          "title": "Text",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/SourceReference"
+        }
+      },
+      "required": [
+        "text",
+        "source"
+      ],
+      "title": "ClauseFragment",
+      "type": "object"
+    },
+    "Policy": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Document Id",
+          "type": "string"
+        },
+        "source": {
+          "pattern": "\\S",
+          "title": "Source",
+          "type": "string"
+        },
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/PolicyPage"
+          },
+          "title": "Pages",
+          "type": "array"
+        },
+        "clause_fragments": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ClauseFragment"
+          },
+          "title": "Clause Fragments",
+          "type": "array"
+        }
+      },
+      "required": [
+        "document_id",
+        "source",
+        "pages"
+      ],
+      "title": "Policy",
+      "type": "object"
+    },
+    "PolicyPage": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_number",
+        "text"
+      ],
+      "title": "PolicyPage",
+      "type": "object"
+    },
+    "SourceReference": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Document Id",
+          "type": "string"
+        },
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "clause_number": {
+          "pattern": "^[1-9][0-9]*(\\.[0-9]+)*$",
+          "title": "Clause Number",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id",
+        "page_number",
+        "clause_number"
+      ],
+      "title": "SourceReference",
+      "type": "object"
+    },
+    "Verdict": {
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "enum": [
+            "выплата",
+            "отказ"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "reason": {
+          "pattern": "\\S",
+          "title": "Reason",
+          "type": "string"
+        },
+        "quote": {
+          "pattern": "\\S",
+          "title": "Quote",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/SourceReference"
+        }
+      },
+      "required": [
+        "outcome",
+        "reason",
+        "quote",
+        "source"
+      ],
+      "title": "Verdict",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "policy": {
+      "$ref": "#/$defs/Policy"
+    },
+    "clauses": {
+      "items": {
+        "$ref": "#/$defs/Clause"
+      },
+      "title": "Clauses",
+      "type": "array"
+    },
+    "verdict": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Verdict"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "policy",
+    "clauses",
+    "verdict"
+  ],
+  "title": "PolicyAnalysis",
+  "type": "object"
+}

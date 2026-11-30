@@ -11,10 +11,19 @@ python -m policy_analysis path/to/policy.pdf
 
 Команда выводит JSON с полями `document_id` (SHA-256 файла), `source` (имя файла) и `pages` (список объектов с `page_number` и `text`). Номера страниц начинаются с 1. Пустые страницы сохраняют своё место в списке.
 
+В `clause_fragments` каждый фрагмент содержит текст и ссылку на источник с полями `document_id`, `page_number` и `clause_number`. Пункт начинается с новой строки, например `1.`, `1)`, `1.2`, `1.2.` или `пункт 1.2`. Если пункт продолжается на следующей странице, продолжение получает тот же `clause_number` и номер своей страницы.
+
 Если файл недоступен, повреждён, зашифрован или в нём нет извлекаемого текста, команда выводит сообщение об ошибке и возвращает код 1.
 
-Контракт и статус задачи описаны в [OpenSpec](openspec/changes/add-pdf-ingestion/proposal.md).
+## JSON-контракт
+
+[Схема](schemas/policy-analysis.schema.json) описывает `Policy`, `Clause` и `Verdict`. В [учебном примере](examples/policy-analysis.json) условия и вердикт содержат дословную цитату и ссылку на пункт и страницу. `Clause.limit` выражается целым числом рублей или `null`. Если данных для решения недостаточно, `verdict` равен `null`.
+
+Команда чтения PDF возвращает `Policy`. Сбор условий и формирование вердикта используют этот контракт на следующих этапах. Сценарии описаны в [OpenSpec](openspec/changes/add-pdf-ingestion/proposal.md).
+
+## Проверки
 
 ```sh
-python -m unittest discover -s tests -v
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
 ```

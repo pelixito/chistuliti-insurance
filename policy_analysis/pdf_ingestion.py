@@ -1,6 +1,5 @@
 """Извлечение текста полиса с привязкой к страницам PDF."""
 
-from dataclasses import dataclass
 from hashlib import file_digest
 from pathlib import Path
 from zlib import error as ZlibError
@@ -8,22 +7,12 @@ from zlib import error as ZlibError
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
+from .clause_references import extract_clause_fragments
+from .models import Policy, PolicyPage
+
 
 class PdfInputError(ValueError):
     """PDF нельзя использовать как источник текста."""
-
-
-@dataclass(frozen=True)
-class PolicyPage:
-    page_number: int
-    text: str
-
-
-@dataclass(frozen=True)
-class Policy:
-    document_id: str
-    source: str
-    pages: tuple[PolicyPage, ...]
 
 
 def read_policy_pdf(path: Path) -> Policy:
@@ -50,4 +39,9 @@ def read_policy_pdf(path: Path) -> Policy:
     except (PyPdfError, ValueError, ZlibError) as error:
         raise PdfInputError(f"Повреждённый или некорректный PDF: {path}") from error
 
-    return Policy(document_id=document_id, source=path.name, pages=pages)
+    return Policy(
+        document_id=document_id,
+        source=path.name,
+        pages=pages,
+        clause_fragments=extract_clause_fragments(pages, document_id),
+    )

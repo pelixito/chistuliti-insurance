@@ -29,7 +29,12 @@ def write_pdf(path: Path, page_texts: list[str], *, encrypted: bool = False) -> 
             }),
         })
         contents = DecodedStreamObject()
-        contents.set_data(f"BT /F1 12 Tf 20 160 Td ({text}) Tj ET".encode("ascii"))
+        lines = (
+            line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            for line in text.split("\n")
+        )
+        draw_lines = " T* ".join(f"({line}) Tj" for line in lines)
+        contents.set_data(f"BT /F1 12 Tf 14 TL 20 160 Td {draw_lines} ET".encode("ascii"))
         page.replace_contents(contents)
 
     if encrypted:
@@ -54,6 +59,35 @@ class ReadPolicyPdfTests(unittest.TestCase):
         self.assertEqual(
             [page.text for page in policy.pages], ["Hail coverage", "", "Wear exclusion"]
         )
+        self.assertEqual(policy.clause_fragments, ())
+
+    def test_cli_links_numbered_fragments_to_their_pdf_pages(self) -> None:
+        write_pdf(self.path, [
+            "Policy preamble\n1. Coverage\n1.1. Wind damage\n1.2. Hail damage",
+            "",
+            "up to 100,000 RUB.\n2.1. Wear exclusion",
+        ])
+
+        result = self.run_cli()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        policy = json.loads(result.stdout)
+        documents = set()
+        sources = []
+        for fragment in policy["clause_fragments"]:
+            source = fragment["source"]
+            documents.add(source["document_id"])
+            page = policy["pages"][source["page_number"] - 1]
+            self.assertIn(fragment["text"], page["text"])
+            sources.append((fragment["text"], source["page_number"], source["clause_number"]))
+        self.assertEqual(documents, {policy["document_id"]})
+        self.assertEqual(sources, [
+            ("1. Coverage", 1, "1"),
+            ("1.1. Wind damage", 1, "1.1"),
+            ("1.2. Hail damage", 1, "1.2"),
+            ("up to 100,000 RUB.", 3, "1.2"),
+            ("2.1. Wear exclusion", 3, "2.1"),
+        ])
 
     def test_rejects_pdf_without_extractable_text(self) -> None:
         write_pdf(self.path, ["", "   "])
