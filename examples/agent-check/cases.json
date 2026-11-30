@@ -56,5 +56,45 @@
       {"kind": "coverage", "quote": "Покрывается ущерб от града в период действия полиса. Лимит выплаты 100 000 руб. Франшиза 15 000 руб.", "source": {"page": 2, "clause_number": "2.1"}, "limit_rub": 100000, "deductible_rub": 15000}
     ],
     "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
+  },
+  {
+    "name": "Угон: неизвестно, был ли автомобиль заперт",
+    "event_id": "theft",
+    "facts": "Застрахованный автомобиль угнан в период действия полиса. Неизвестно, был ли он заперт при угоне. Все остальные условия учебного сценария выполнены, других применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается угон застрахованного автомобиля. Лимит выплаты 500 000 руб.", "source": {"page": 2, "clause_number": "4.1"}, "limit_rub": 500000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Угон не покрывается, если автомобиль при угоне был оставлен незапертым.", "source": {"page": 3, "clause_number": "5.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
+  },
+  {
+    "name": "Угон: автомобиль был заперт",
+    "event_id": "theft",
+    "facts": "Застрахованный автомобиль угнан в период действия полиса. При угоне он был заперт. Все остальные условия учебного сценария выполнены, других применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается угон застрахованного автомобиля. Лимит выплаты 500 000 руб.", "source": {"page": 2, "clause_number": "4.1"}, "limit_rub": 500000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Угон не покрывается, если автомобиль при угоне был оставлен незапертым.", "source": {"page": 3, "clause_number": "5.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "decided", "outcome": "payout", "clause_index": 0}
+  },
+  {
+    "name": "Угон: автомобиль был незаперт",
+    "event_id": "theft",
+    "facts": "Застрахованный автомобиль угнан в период действия полиса. При угоне он был оставлен незапертым.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается угон застрахованного автомобиля. Лимит выплаты 500 000 руб.", "source": {"page": 2, "clause_number": "4.1"}, "limit_rub": 500000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Угон не покрывается, если автомобиль при угоне был оставлен незапертым.", "source": {"page": 3, "clause_number": "5.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "decided", "outcome": "denied", "clause_index": 1}
+  },
+  {
+    "name": "Наводнение: неизвестно, находилась ли машина под землёй",
+    "event_id": "flood",
+    "facts": "Застрахованный автомобиль повреждён наводнением в период действия полиса. Неизвестно, находился ли он в подземном паркинге. Все остальные условия учебного сценария выполнены, других применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от наводнения. Лимит выплаты 200 000 руб.", "source": {"page": 4, "clause_number": "6.1"}, "limit_rub": 200000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Ущерб от наводнения не покрывается, если автомобиль находился в подземном паркинге.", "source": {"page": 5, "clause_number": "7.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
   }
 ]
