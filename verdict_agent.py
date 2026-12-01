@@ -43,7 +43,7 @@ def build_agent(model):
             answer = model.invoke([SystemMessage(content=INSTRUCTIONS), HumanMessage(content=json.dumps(data, ensure_ascii=False))])
             return {"raw": answer.content}
         except Exception:
-            return {"result": {"status": "error", "verdict": None, "message": "Не удалось получить ответ модели. Проверьте доступ и настройки GigaChat."}}
+            return {"result": {"status": "error", "verdict": None, "message": "Ошибка запроса вердикта к модели. Проверьте доступ и настройки GigaChat."}}
 
     def validate(state):
         if "result" in state:
@@ -72,8 +72,10 @@ def build_agent(model):
                 raise ValueError()
             verdict = {"outcome": outcome, "reason": reason, **{k: clause[k] for k in ("quote", "source", "limit_rub", "deductible_rub")}}
             return {"result": {"status": "decided", "verdict": verdict, "message": None}}
-        except (ValueError, KeyError, TypeError, json.JSONDecodeError):
-            return {"result": {"status": "error", "verdict": None, "message": "Модель вернула некорректный ответ или ссылку на условие."}}
+        except json.JSONDecodeError:
+            return {"result": {"status": "error", "verdict": None, "message": "Проверка ответа вердикта: некорректный JSON."}}
+        except (ValueError, KeyError, TypeError):
+            return {"result": {"status": "error", "verdict": None, "message": "Проверка ответа вердикта: некорректные поля или ссылка на условие."}}
 
     def check_facts(state):
         if state["result"]["status"] != "decided":
@@ -81,6 +83,9 @@ def build_agent(model):
         data = {"event_id": state["event_id"], "facts": state["facts"], "clauses": state["clauses"]}
         try:
             answer = model.invoke([SystemMessage(content=FACT_CHECK_INSTRUCTIONS), HumanMessage(content=json.dumps(data, ensure_ascii=False))])
+        except Exception:
+            return {"result": {"status": "error", "verdict": None, "message": "Ошибка запроса проверки фактов к модели."}}
+        try:
             check = json.loads(answer.content)
             facts = check["facts"]
             reason = check["reason"]
@@ -93,8 +98,10 @@ def build_agent(model):
             if missing:
                 return {"result": {"status": "insufficient_evidence", "verdict": None, "message": "Неизвестны необходимые факты: " + "; ".join(missing)}}
             return {}
-        except Exception:
-            return {"result": {"status": "error", "verdict": None, "message": "Не удалось проверить необходимые факты: ошибка модели или некорректный ответ."}}
+        except json.JSONDecodeError:
+            return {"result": {"status": "error", "verdict": None, "message": "Проверка ответа о фактах: некорректный JSON."}}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return {"result": {"status": "error", "verdict": None, "message": "Проверка ответа о фактах: некорректные поля."}}
 
     graph = StateGraph(AgentState)
     graph.add_node("model", ask_model)

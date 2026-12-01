@@ -87,3 +87,31 @@ def test_unknown_fact_blocks_verdict_and_invalid_check_returns_error():
     for bad in ["не JSON", json.dumps({"facts": [], "reason": "ok"}), json.dumps({"facts": [{"fact": "x", "status": "maybe"}], "reason": "ok"})]:
         result = run_agent("hail", "факты", CLAUSES, TwoResponses(bad))
         assert result["status"] == "error" and result["verdict"] is None
+
+
+def test_diagnostics_identify_stage_without_model_content():
+    secret = "PRIVATE_SECRET_123"
+    invalid = run_agent("hail", "факты", CLAUSES, FakeModel(secret))
+    assert invalid["status"] == "error" and "вердикта" in invalid["message"]
+    assert "JSON" in invalid["message"] and secret not in invalid["message"]
+    unavailable = run_agent("hail", "факты", CLAUSES, FakeModel(RuntimeError(secret)))
+    assert "запрос" in unavailable["message"].lower() and secret not in unavailable["message"]
+
+    class BrokenSecondCall:
+        def __init__(self, fail):
+            self.calls = 0
+            self.fail = fail
+
+        def invoke(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                return type("Response", (), {"content": response("decided", "payout", 0)})()
+            if self.fail:
+                raise RuntimeError(secret)
+            return type("Response", (), {"content": secret})()
+
+    for fail, word in [(True, "запрос"), (False, "JSON")]:
+        result = run_agent("hail", "факты", CLAUSES, BrokenSecondCall(fail))
+        assert result["status"] == "error" and result["verdict"] is None
+        assert "факт" in result["message"].lower() and word.lower() in result["message"].lower()
+        assert secret not in result["message"]
