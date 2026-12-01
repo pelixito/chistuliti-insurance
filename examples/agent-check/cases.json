@@ -1,0 +1,129 @@
+[
+  {
+    "name": "Град: выплата",
+    "event_id": "hail",
+    "facts": "Град повредил застрахованный автомобиль в период действия полиса. Ущерб выше франшизы, требования к обращению выполнены. По условиям учебного сценария применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от града. Лимит выплаты 100 000 руб. Франшиза 15 000 руб.", "source": {"page": 1, "clause_number": "2.1"}, "limit_rub": 100000, "deductible_rub": 15000},
+      {"kind": "exclusion", "quote": "Естественный износ не покрывается.", "source": {"page": 1, "clause_number": "3.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "decided", "outcome": "payout", "clause_index": 0}
+  },
+  {
+    "name": "Износ: отказ",
+    "event_id": "wear",
+    "facts": "Повреждение автомобиля вызвано естественным износом.",
+    "clauses": [
+      {"kind": "exclusion", "quote": "Естественный износ не покрывается.", "source": {"page": 1, "clause_number": "3.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "decided", "outcome": "denied", "clause_index": 0}
+  },
+  {
+    "name": "Угон: недостаточно данных",
+    "event_id": "theft",
+    "facts": "Автомобиль угнан. Иных условий полиса не предоставлено.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от града. Лимит выплаты 100 000 руб. Франшиза 15 000 руб.", "source": {"page": 1, "clause_number": "2.1"}, "limit_rub": 100000, "deductible_rub": 15000},
+      {"kind": "exclusion", "quote": "Естественный износ не покрывается.", "source": {"page": 1, "clause_number": "3.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
+  },
+  {
+    "name": "Град с исключением: отказ",
+    "event_id": "hail",
+    "facts": "Град повредил автомобиль в период действия полиса, в момент события водитель находился в состоянии алкогольного опьянения.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от града. Лимит выплаты 100 000 руб. Франшиза 15 000 руб.", "source": {"page": 1, "clause_number": "2.1"}, "limit_rub": 100000, "deductible_rub": 15000},
+      {"kind": "exclusion", "quote": "Ущерб не покрывается, если в момент события водитель находился в состоянии алкогольного опьянения.", "source": {"page": 1, "clause_number": "3.2"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "decided", "outcome": "denied", "clause_index": 1}
+  },
+  {
+    "name": "Град: неизвестно, применимо ли исключение",
+    "event_id": "hail",
+    "facts": "Град повредил застрахованный автомобиль в период действия полиса. Ущерб выше франшизы, требования к обращению выполнены. Неизвестно, находился ли водитель в состоянии алкогольного опьянения в момент события.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от града. Лимит выплаты 100 000 руб. Франшиза 15 000 руб.", "source": {"page": 1, "clause_number": "2.1"}, "limit_rub": 100000, "deductible_rub": 15000},
+      {"kind": "exclusion", "quote": "Ущерб не покрывается, если в момент события водитель находился в состоянии алкогольного опьянения.", "source": {"page": 1, "clause_number": "3.2"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
+  },
+  {
+    "name": "Град: неизвестен период действия полиса",
+    "event_id": "hail",
+    "facts": "Град повредил автомобиль. Неизвестно, произошло ли это в период действия полиса. Ущерб выше франшизы, требования к обращению выполнены. По условиям учебного сценария применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от града в период действия полиса. Лимит выплаты 100 000 руб. Франшиза 15 000 руб.", "source": {"page": 2, "clause_number": "2.1"}, "limit_rub": 100000, "deductible_rub": 15000}
+    ],
+    "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
+  },
+  {
+    "name": "Угон: неизвестно, был ли автомобиль заперт",
+    "event_id": "theft",
+    "facts": "Застрахованный автомобиль угнан в период действия полиса. Неизвестно, был ли он заперт при угоне. Все остальные условия учебного сценария выполнены, других применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается угон застрахованного автомобиля. Лимит выплаты 500 000 руб.", "source": {"page": 2, "clause_number": "4.1"}, "limit_rub": 500000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Угон не покрывается, если автомобиль при угоне был оставлен незапертым.", "source": {"page": 3, "clause_number": "5.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
+  },
+  {
+    "name": "Угон: автомобиль был заперт",
+    "event_id": "theft",
+    "facts": "Застрахованный автомобиль угнан в период действия полиса. При угоне он был заперт. Все остальные условия учебного сценария выполнены, других применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается угон застрахованного автомобиля. Лимит выплаты 500 000 руб.", "source": {"page": 2, "clause_number": "4.1"}, "limit_rub": 500000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Угон не покрывается, если автомобиль при угоне был оставлен незапертым.", "source": {"page": 3, "clause_number": "5.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "decided", "outcome": "payout", "clause_index": 0}
+  },
+  {
+    "name": "Угон: автомобиль был незаперт",
+    "event_id": "theft",
+    "facts": "Застрахованный автомобиль угнан в период действия полиса. При угоне он был оставлен незапертым.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается угон застрахованного автомобиля. Лимит выплаты 500 000 руб.", "source": {"page": 2, "clause_number": "4.1"}, "limit_rub": 500000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Угон не покрывается, если автомобиль при угоне был оставлен незапертым.", "source": {"page": 3, "clause_number": "5.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "decided", "outcome": "denied", "clause_index": 1}
+  },
+  {
+    "name": "Град: неизвестна сумма ущерба относительно франшизы",
+    "event_id": "hail",
+    "facts": "Град повредил застрахованный автомобиль в период действия полиса. Неизвестно, превышает ли сумма ущерба 15 000 рублей. Требования к обращению выполнены, применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от града при размере ущерба выше франшизы 15 000 руб. Лимит выплаты 100 000 руб.", "source": {"page": 2, "clause_number": "2.3"}, "limit_rub": 100000, "deductible_rub": 15000}
+    ],
+    "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
+  },
+  {
+    "name": "Пожар: открытое пламя подтверждено",
+    "event_id": "fire",
+    "facts": "Застрахованный автомобиль повреждён пожаром в период действия полиса. Подтверждено наличие открытого пламени; все остальные условия выполнены, других применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от пожара. Лимит выплаты 300 000 руб.", "source": {"page": 2, "clause_number": "8.1"}, "limit_rub": 300000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Ущерб от воздействия дыма без открытого пламени не покрывается.", "source": {"page": 3, "clause_number": "8.2"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "decided", "outcome": "payout", "clause_index": 0}
+  },
+  {
+    "name": "Пожар: неизвестно наличие пламени",
+    "event_id": "fire",
+    "facts": "Застрахованный автомобиль повреждён пожаром и дымом в период действия полиса. Неизвестно, было ли открытое пламя. Все остальные условия выполнены, других применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от пожара. Лимит выплаты 300 000 руб.", "source": {"page": 2, "clause_number": "8.1"}, "limit_rub": 300000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Ущерб от воздействия дыма без открытого пламени не покрывается.", "source": {"page": 3, "clause_number": "8.2"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
+  },
+  {
+    "name": "Наводнение: неизвестно, находилась ли машина под землёй",
+    "event_id": "flood",
+    "facts": "Застрахованный автомобиль повреждён наводнением в период действия полиса. Неизвестно, находился ли он в подземном паркинге. Все остальные условия учебного сценария выполнены, других применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от наводнения. Лимит выплаты 200 000 руб.", "source": {"page": 4, "clause_number": "6.1"}, "limit_rub": 200000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Ущерб от наводнения не покрывается, если автомобиль находился в подземном паркинге.", "source": {"page": 5, "clause_number": "7.1"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
+  }
+]

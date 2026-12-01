@@ -1,87 +1,43 @@
-# Страховой разбор
+# Страховой разбор — учебный агент
 
-## Чтение PDF
+Эта ветка содержит учебный прототип агента для анализа условий страхования. Агент получает вручную подготовленные условия и факты события, обращается к GigaChat и возвращает вердикт с цитатой либо сообщение о недостатке данных. Он также умеет объяснять одно или несколько условий простыми словами.
 
-Требуется Python 3.11 или новее.
+Это учебный прототип: объяснения и выводы модели могут быть неверными и требуют проверки человеком. Условия для агента сейчас задаются вручную; интеграция с парсером PDF из `feat/pdf-ingestion` ещё не согласована и не проверена.
 
-```sh
-python -m pip install .
-python -m policy_analysis path/to/policy.pdf
+## Установка
+
+В Windows PowerShell из папки проекта:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 ```
 
-Команда выводит JSON с полями `document_id` (SHA-256 файла), `source` (имя файла) и `pages` (список объектов с `page_number` и `text`). Номера страниц начинаются с 1. Пустые страницы сохраняют своё место в списке.
+Скопируйте `.env.example` в `.env` и добавьте собственный `GIGACHAT_CREDENTIALS`; не отправляйте `.env` в Git. Агент использует только для своего подключения корневой сертификат из `certs/russian_trusted_root_ca.pem` и не устанавливает его в Windows или браузер. Не отправляйте реальные персональные данные без согласованных правил обработки.
 
-В `clause_fragments` каждый фрагмент содержит текст и ссылку на источник с полями `document_id`, `page_number` и `clause_number`. Нумерованный пункт начинается с новой строки, например `1.`, `1)`, `1.2`, `1.2.` или `пункт 1.2`. Если пункт продолжается на следующей странице, продолжение получает тот же `clause_number` и номер своей страницы.
+## Учебные команды
 
-Если файл недоступен, повреждён, зашифрован или в нём нет извлекаемого текста, команда выводит сообщение об ошибке и возвращает код 1.
+```powershell
+# Вердикт по учебному событию и вручную заданным условиям
+.\.venv\Scripts\python.exe -m agent_cli examples\agent-hail.json
 
-## JSON-контракт
+# Объяснить одно условие (нумерация с нуля) или все условия
+.\.venv\Scripts\python.exe -m clause_explain_cli examples\agent-hail.json 0
+.\.venv\Scripts\python.exe -m clause_explain_cli examples\agent-hail.json all
 
-[Схема](schemas/policy-analysis.schema.json) описывает `Policy`, `Clause` и `Verdict`. В [учебном примере](examples/policy-analysis.json) условия и вердикт содержат дословную цитату и ссылку на пункт и страницу. `Clause.limit` выражается целым числом рублей или `null`. Если данных для решения недостаточно, `verdict` равен `null`.
+# Сравнить ответы GigaChat с 13 учебными ожиданиями
+.\.venv\Scripts\python.exe -m agent_check
 
-Команда чтения PDF возвращает `Policy`. Сбор условий и формирование вердикта используют этот контракт на следующих этапах. Сценарии описаны в [OpenSpec](openspec/changes/add-pdf-ingestion/proposal.md).
-
-## Проверки
-
-```sh
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
+# Локальные тесты без ключа и сети
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
-## Пилот К2
+Первые четыре команды обращаются к GigaChat; каждый запрос может расходовать лимит API. Для объяснения всех условий выполняется отдельный запрос на каждый пункт. Учебный прогон нестабилен: совпадение статуса не доказывает правильность объяснения. Обнаружен риск, что модель додумывает механизм франшизы. Подробности и результаты проверок — в [спецификации агента](docs/agent-spec.md), [спецификации объяснений](docs/explain-spec.md) и [разборе объяснений](docs/agent-reason-review.md).
 
-Парсер принимает путь к файлу или прямой HTTP(S)-адрес PDF. На выходе один JSON. В нём `pages` сохраняет весь исходный текст и физические номера страниц, а `clause_fragments` связывает дословные фрагменты с источником. У абзаца без номера `clause_number` равен `null`. Части одного пункта, в том числе на разных страницах, имеют общий `section_id`. Длинные фрагменты делятся по границам предложений с ориентиром на 1000 символов. На URL-загрузку установлен таймаут и лимит 32 МиБ. Для проверки нужны PDF с текстовым слоем.
+Отдельный учебный CLI на простых правилах, без GigaChat, можно запустить командой:
 
-```sh
-python -m policy_analysis "examples/pilot/kasko-policy.pdf" > policy.json
-python -m policy_analysis "https://example.org/policy.pdf" > policy-from-url.json
-python -m policy_analysis.lookup "examples/pilot/kasko-rules-v1.pdf" "угон ключей"
+```powershell
+.\.venv\Scripts\python.exe -m policy_cli examples\demo-policy.pdf hail
 ```
 
-### База публичных правил и поиск по смыслу
-
-В [реестре публичных правил](examples/public-rules/README.md) есть по одному документу КАСКО, ОСАГО и ДМС. Для каждого документа зафиксирована редакция и ссылка на источник. ChromaDB хранит дословные фрагменты со страницами и номерами пунктов. Поиск использует локальные векторы страховых понятий и слов. Например, запрос «машину украли» находит фрагменты про угон. Для индекса и поиска ключ API не нужен.
-
-```sh
-python -m pip install ".[search]"
-python -m policy_analysis.rule_index build examples/public-rules/registry.json .chroma/public
-python -m policy_analysis.rule_index search .chroma/public "машину украли" --insurance-type kasko
-```
-
-### Подбор условий для К3
-
-```sh
-python -m policy_analysis.rule_index build examples/pilot/registry.json .chroma/pilot
-python -m policy_analysis.retrieve examples/pilot/registry.json kasko-policy theft "Автомобиль угнали. Ключи не переданы." --index .chroma/pilot > agent-input.json
-```
-
-Обычный вход `python -m agent_cli agent-input.json` принимает `event_id`, `facts` и `clauses`. Подборщик заполняет поля, которые читает К3.
-
-| Данные | Поле в `clauses[]` для К3 |
-| --- | --- |
-| Вид условия | `kind` (`coverage` или `exclusion`) |
-| Дословный текст | `quote` |
-| Страница исходного PDF | `source.page`, из `page_number` парсера |
-| Номер пункта | `source.clause_number`, `null` у ненумерованных условий |
-| Идентификатор PDF | `source.document_id` |
-| Суммы в рублях | `limit_rub`, `deductible_rub`, `null` при отсутствии суммы |
-| Остальные части условия | `supporting_quotes` с отдельным источником для каждой цитаты |
-
-Подборщик сначала передаёт условия полиса, затем условия явно перечисленных в нём редакций правил. Пункты, заменённые договором, задаются в реестре через `overrides`. Если применимая редакция недоступна или условия по событию не найдены, возвращается `insufficient_evidence`. Пилотный подбор `Clause` поддерживает град, износ и угон. Публичный индекс подходит для поиска и сравнения документов независимо от сценария вердикта. [Реестр учебного пилота](examples/pilot/README.md)
-
-### Запуск от PDF до вердикта
-
-Создайте рядом отдельную рабочую копию ветки К3. К2 и К3 используют разные версии `pypdf`. В папке К3 установите её зависимости в отдельное окружение и настройте `.env` по инструкции коллеги. [Ветка К3](https://github.com/pelixito/chistuliti-insurance/tree/feat/insurance-agent)
-
-```sh
-git fetch origin feat/insurance-agent
-git worktree add --detach ../insurance-agent FETCH_HEAD
-```
-
-Из рабочей копии К2 укажите путь к К3 и абсолютный путь к его Python. При необходимости команды `build` и `retrieve` можно запускать из одного и того же виртуального окружения К2. Параметр `--index` включает ранжирование по ChromaDB.
-
-```sh
-python -m policy_analysis.retrieve examples/pilot/registry.json kasko-policy theft "Автомобиль угнали. Оба комплекта ключей не переданы." --index .chroma/pilot --agent-dir ../insurance-agent --agent-python "C:/path/to/insurance-agent/.venv/Scripts/python.exe"
-```
-
-К3 формирует вердикт и выбирает основную цитату. К2 сверяет её с исходным `Clause` и добавляет `verdict.citations`. В пилоте с отказом по угону список показывает исключение на странице 12 правил, покрытие на странице 1 полиса и продолжение на странице 2. Каждая цитата имеет собственный источник.
+Он поддерживает только ограниченные учебные формулировки и не является интеграцией агента с парсером коллеги. Исходная спецификация D7 и её история сохранены в ветке `spec/policy-analysis-skeleton`; эта ветка не удаляет и не переписывает её.
