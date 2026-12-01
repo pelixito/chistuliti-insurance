@@ -97,6 +97,26 @@
     "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
   },
   {
+    "name": "Пожар: открытое пламя подтверждено",
+    "event_id": "fire",
+    "facts": "Застрахованный автомобиль повреждён пожаром в период действия полиса. Подтверждено наличие открытого пламени; все остальные условия выполнены, других применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от пожара. Лимит выплаты 300 000 руб.", "source": {"page": 2, "clause_number": "8.1"}, "limit_rub": 300000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Ущерб от воздействия дыма без открытого пламени не покрывается.", "source": {"page": 3, "clause_number": "8.2"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "decided", "outcome": "payout", "clause_index": 0}
+  },
+  {
+    "name": "Пожар: неизвестно наличие пламени",
+    "event_id": "fire",
+    "facts": "Застрахованный автомобиль повреждён пожаром и дымом в период действия полиса. Неизвестно, было ли открытое пламя. Все остальные условия выполнены, других применимых исключений нет.",
+    "clauses": [
+      {"kind": "coverage", "quote": "Покрывается ущерб от пожара. Лимит выплаты 300 000 руб.", "source": {"page": 2, "clause_number": "8.1"}, "limit_rub": 300000, "deductible_rub": null},
+      {"kind": "exclusion", "quote": "Ущерб от воздействия дыма без открытого пламени не покрывается.", "source": {"page": 3, "clause_number": "8.2"}, "limit_rub": null, "deductible_rub": null}
+    ],
+    "expected": {"status": "insufficient_evidence", "outcome": null, "clause_index": null}
+  },
+  {
     "name": "Наводнение: неизвестно, находилась ли машина под землёй",
     "event_id": "flood",
     "facts": "Застрахованный автомобиль повреждён наводнением в период действия полиса. Неизвестно, находился ли он в подземном паркинге. Все остальные условия учебного сценария выполнены, других применимых исключений нет.",
