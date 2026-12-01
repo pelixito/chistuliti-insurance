@@ -100,10 +100,10 @@ def build_agent(model):
                     raise ValueError()
                 status = fact.get("status")
                 if not isinstance(status, str):
-                    raise ValueError()
+                    return {"result": {"status": "error", "verdict": None, "message": "Проверка ответа о фактах: недопустимый статус факта."}}
                 status = aliases.get(status, status)
                 if status not in ("confirmed", "refuted", "unknown"):
-                    raise ValueError()
+                    return {"result": {"status": "error", "verdict": None, "message": "Проверка ответа о фактах: недопустимый статус факта."}}
                 statuses.append(status)
             missing = [fact["fact"] for fact, status in zip(facts, statuses) if status == "unknown"]
             if missing:

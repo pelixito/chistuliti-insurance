@@ -144,3 +144,21 @@ def test_insufficient_evidence_in_outcome_never_creates_verdict():
     ]:
         result = run_agent("hail", "факты", CLAUSES, FakeModel(json.dumps(data)))
         assert result["status"] == "error" and result["verdict"] is None
+
+
+def test_invalid_fact_status_has_safe_specific_diagnostic():
+    class Model:
+        def __init__(self, status):
+            self.status = status
+            self.calls = 0
+
+        def invoke(self, messages):
+            self.calls += 1
+            content = response("decided", "payout", 0) if self.calls == 1 else json.dumps({"facts": [{"fact": "Факт", "status": self.status}], "reason": "Причина"})
+            return type("Response", (), {"content": content})()
+
+    for invalid in ["PRIVATE_SECRET_123", None, True, 1, []]:
+        result = run_agent("hail", "факты", CLAUSES, Model(invalid))
+        assert result["status"] == "error" and result["verdict"] is None
+        assert "статус факта" in result["message"]
+        assert "PRIVATE_SECRET_123" not in result["message"]
