@@ -19,6 +19,15 @@ openspec validate establish-policy-analysis-skeleton --type change --strict --no
 
 Команда должна сообщить, что спецификация валидна. Сверяем сценарии и формат ответа, пишем автотесты, затем реализуем поведение, описанное в требованиях.
 
+Если OpenSpec установлен локально в `.tools\openspec`, а глобальная команда `openspec` не находится, на Windows используйте:
+
+```powershell
+.\.tools\openspec\openspec.exe validate establish-policy-analysis-skeleton --type change --strict --no-interactive
+.\.tools\openspec\openspec.exe instructions apply --change establish-policy-analysis-skeleton --json
+```
+
+Первая команда проверяет оформление спецификации, вторая показывает задачи и счётчик отмеченных пунктов. Локальная папка `.tools` не передаётся автоматически с репозиторием: этот вариант доступен только там, где исполняемый файл уже есть. Выполнение задач проверяют отдельно с помощью тестов.
+
 ## Учебный прототип D7
 
 Из корня репозитория в PowerShell:
