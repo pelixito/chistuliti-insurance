@@ -31,7 +31,8 @@ class Model:
 
 
 def fact_check(status):
-    return {"facts": [{"fact": "Сумма ущерба выше франшизы.", "status": status}], "reason": "Проверка суммы ущерба."}
+    return {"facts": [{"clause_index": 0, "fact": "Сумма ущерба выше франшизы.", "status": status},
+                      {"clause_index": 1, "fact": "Причина повреждения — град.", "status": "refuted"}], "reason": "Проверка суммы ущерба."}
 
 
 @pytest.mark.parametrize("quote_valid", [True, False])

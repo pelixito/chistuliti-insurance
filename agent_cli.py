@@ -15,7 +15,7 @@ from pypdf.errors import PyPdfError
 from clause_explain import explain_clauses
 from policy_analysis import clauses_for_event, extract_clauses, read_policy_pages
 from quote_verification import verify_quote
-from verdict_agent import run_agent
+from verdict_agent import run_agent, validate_agent_input
 
 
 def run_demo(data, model):
@@ -25,16 +25,7 @@ def run_demo(data, model):
     event_id = data.get("event_id")
     facts = data.get("facts")
     clauses = data.get("clauses")
-    if not isinstance(event_id, str) or not event_id.strip() or not isinstance(facts, str):
-        raise ValueError("Нужны непустой event_id и строка фактов")
-    if not isinstance(clauses, list):
-        raise ValueError("Нужен список условий")
-    for clause in clauses:
-        if isinstance(clause, dict) and clause.get("kind") in ("coverage", "exclusion"):
-            for field in ("limit_rub", "deductible_rub"):
-                amount = clause.get(field)
-                if field not in clause or (amount is not None and (type(amount) is not int or amount < 0)):
-                    raise ValueError(f"{field} должен содержать целую сумму или null")
+    validate_agent_input(event_id, facts, clauses)
 
     explanations = explain_clauses(clauses, model)
     verdict_result = run_agent(event_id, facts, clauses, model)

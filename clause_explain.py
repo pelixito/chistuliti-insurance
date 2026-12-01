@@ -42,7 +42,7 @@ def _explain_deductible(quote):
     return None
 
 
-def _validate_clause(clause):
+def validate_clause(clause):
     if not isinstance(clause, dict):
         raise ValueError("Нужно условие с цитатой и источником")
     source = clause.get("source")
@@ -56,7 +56,7 @@ def _validate_clause(clause):
 
 def explain_clause(clause, model):
     """Объяснить условие, сохраняя исходные цитату и ссылку."""
-    _validate_clause(clause)
+    validate_clause(clause)
     source = clause["source"]
     explanation = _explain_deductible(clause["quote"])
     if explanation is not None:
@@ -78,6 +78,6 @@ def explain_clauses(clauses, model):
     if not isinstance(clauses, list) or not clauses:
         raise ValueError("Нужен непустой список условий")
     for clause in clauses:
-        _validate_clause(clause)
+        validate_clause(clause)
     items = [explain_clause(clause, model) for clause in clauses]
     return {"status": "ok" if all(item["status"] == "ok" for item in items) else "partial_error", "items": items}

@@ -1,6 +1,7 @@
 import json
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,7 +24,11 @@ class FakeModel:
         if isinstance(self.response, Exception):
             raise self.response
         if "проверка фактов" in messages[0].content.lower():
-            return type("Response", (), {"content": json.dumps({"facts": [{"fact": "Факт установлен", "status": "confirmed"}], "reason": "Факты известны"})})()
+            outcome = json.loads(self.response)["outcome"]
+            facts = [{"clause_index": i, "fact": "Проверено", "status": "confirmed"
+                      if (c["kind"] == "exclusion") == (outcome == "denied") else "refuted"}
+                     for i, c in enumerate(json.loads(messages[1].content)["clauses"])]
+            return SimpleNamespace(content=json.dumps({"facts": facts, "reason": "Проверено"}))
         return type("Response", (), {"content": self.response})()
 
 
@@ -123,8 +128,8 @@ def test_denial_must_cite_exclusion_and_payout_coverage():
 
 def test_missing_source_is_not_accepted():
     bad_clause = {**CLAUSES[0], "source": {"page": 0}}
-    result = run_agent("hail", "Град", [bad_clause], FakeModel(response("decided", "payout", 0)))
-    assert result["status"] == "error" and result["verdict"] is None
+    with pytest.raises(ValueError):
+        run_agent("hail", "Град", [bad_clause], None)
 
 
 def test_model_receives_instruction_about_missing_facts():
@@ -149,8 +154,8 @@ def test_unknown_fact_blocks_verdict_and_invalid_check_returns_error():
             content = response("decided", "payout", 0) if self.calls == 1 else self.check
             return type("Response", (), {"content": content})()
 
-    unknown = json.dumps({"facts": [{"fact": "Состояние водителя", "status": "unknown"}], "reason": "Состояние водителя неизвестно"}, ensure_ascii=False)
-    result = run_agent("hail", "Состояние неизвестно", CLAUSES, TwoResponses(unknown))
+    unknown = json.dumps({"facts": [{"clause_index": 0, "fact": "Состояние водителя", "status": "unknown"}], "reason": "Состояние водителя неизвестно"}, ensure_ascii=False)
+    result = run_agent("hail", "Состояние неизвестно", CLAUSES[:1], TwoResponses(unknown))
     assert result["status"] == "insufficient_evidence" and result["verdict"] is None
     assert "Состояние водителя" in result["message"]
     for bad in ["не JSON", json.dumps({"facts": [], "reason": "ok"}), json.dumps({"facts": [{"fact": "x", "status": "maybe"}], "reason": "ok"})]:
@@ -194,11 +199,11 @@ def test_russian_fact_statuses_and_unknown_labels():
 
         def invoke(self, messages):
             self.calls += 1
-            content = response("decided", "payout", 0) if self.calls == 1 else json.dumps({"facts": [{"fact": "Важный факт", "status": self.status}], "reason": "Объяснение"}, ensure_ascii=False)
+            content = response("decided", "payout", 0) if self.calls == 1 else json.dumps({"facts": [{"clause_index": 0, "fact": "Важный факт", "status": self.status}], "reason": "Объяснение"}, ensure_ascii=False)
             return type("Response", (), {"content": content})()
 
-    for label, expected in [("подтверждено", "decided"), ("опровергнуто", "decided"), ("неизвестно", "insufficient_evidence"), ("возможно", "error")]:
-        assert run_agent("hail", "факты", CLAUSES, Model(label))["status"] == expected
+    for label, expected in [("подтверждено", "decided"), ("опровергнуто", "error"), ("неизвестно", "insufficient_evidence"), ("возможно", "error")]:
+        assert run_agent("hail", "факты", CLAUSES[:1], Model(label))["status"] == expected
 
 
 def test_insufficient_evidence_in_outcome_never_creates_verdict():
@@ -223,7 +228,7 @@ def test_invalid_fact_status_has_safe_specific_diagnostic():
 
         def invoke(self, messages):
             self.calls += 1
-            content = response("decided", "payout", 0) if self.calls == 1 else json.dumps({"facts": [{"fact": "Факт", "status": self.status}], "reason": "Причина"})
+            content = response("decided", "payout", 0) if self.calls == 1 else json.dumps({"facts": [{"clause_index": 0, "fact": "Факт", "status": self.status}], "reason": "Причина"})
             return type("Response", (), {"content": content})()
 
     for invalid in ["PRIVATE_SECRET_123", None, True, 1, []]:
@@ -231,3 +236,55 @@ def test_invalid_fact_status_has_safe_specific_diagnostic():
         assert result["status"] == "error" and result["verdict"] is None
         assert "статус факта" in result["message"]
         assert "PRIVATE_SECRET_123" not in result["message"]
+
+
+@pytest.mark.parametrize("coverage,exclusion,proposed,expected", [
+    ("confirmed", "confirmed", "payout", "denied"),
+    ("refuted", "confirmed", "payout", "denied"),
+    ("unknown", "confirmed", "payout", "denied"),
+    ("refuted", "refuted", "payout", "error"),
+    ("confirmed", "refuted", "denied", "payout"),
+    ("unknown", "refuted", "payout", "insufficient_evidence"),
+    ("confirmed", "unknown", "payout", "insufficient_evidence"),
+])
+def test_verdict_agrees_with_clause_applicability(coverage, exclusion, proposed, expected):
+    checks = [
+        {"clause_index": 1, "fact": "Обстоятельства исключения", "status": exclusion},
+        {"clause_index": 0, "fact": "Обстоятельства покрытия", "status": coverage},
+    ]
+    first = response("decided", proposed, int(proposed == "denied"))
+    result = run_agent("hail", "Факты", CLAUSES, CheckedModel(first, checks))
+    if expected in ("payout", "denied"):
+        verdict = result["verdict"]
+        index = int(expected == "denied")
+        assert verdict["outcome"] == expected
+        assert verdict["source"] == CLAUSES[index]["source"]
+        assert verdict["quote"] == CLAUSES[index]["quote"]
+        if proposed != expected:
+            assert verdict["reason"] == checks[1 - index]["fact"]
+    else:
+        assert result["status"] == expected and result["verdict"] is None
+
+
+class CheckedModel:
+    def __init__(self, first, checks):
+        self.answers = iter([first, json.dumps({"facts": checks, "reason": "Проверено"})])
+
+    def invoke(self, messages):
+        return SimpleNamespace(content=next(self.answers))
+
+
+@pytest.mark.parametrize("indices", [[0], [0, 0], [0, 2], [0, True], [0, None]])
+def test_check_requires_one_assessment_for_each_deciding_clause(indices):
+    checks = [{"clause_index": i, "fact": "Проверено", "status": "confirmed"} for i in indices]
+    result = run_agent("hail", "Факты", CLAUSES, CheckedModel(response("decided", "payout", 0), checks))
+    assert result["status"] == "error" and result["verdict"] is None
+
+
+@pytest.mark.parametrize("field,value", [
+    ("limit_rub", -1), ("deductible_rub", True),
+    ("source", {"page": 1, "clause_number": []}), ("kind", "other"),
+])
+def test_ordinary_agent_validates_even_unselected_clauses_before_requests(field, value):
+    with pytest.raises(ValueError):
+        run_agent("hail", "Град", [CLAUSES[0], {**CLAUSES[1], field: value}], None)
