@@ -130,3 +130,17 @@ def test_russian_fact_statuses_and_unknown_labels():
 
     for label, expected in [("подтверждено", "decided"), ("опровергнуто", "decided"), ("неизвестно", "insufficient_evidence"), ("возможно", "error")]:
         assert run_agent("hail", "факты", CLAUSES, Model(label))["status"] == expected
+
+
+def test_insufficient_evidence_in_outcome_never_creates_verdict():
+    raw = response("decided", "insufficient_evidence", None, "Неизвестны факты")
+    result = run_agent("hail", "факты", CLAUSES, FakeModel(raw))
+    assert result == {"status": "insufficient_evidence", "verdict": None, "message": "Неизвестны факты"}
+    for data in [
+        {"status": "decided", "outcome": "insufficient_evidence", "clause_index": 0, "reason": "Причина"},
+        {"status": "decided", "outcome": "insufficient_evidence", "reason": "Причина"},
+        {"status": "decided", "outcome": "insufficient_evidence", "clause_index": None, "reason": ""},
+        {"status": "other", "outcome": "insufficient_evidence", "clause_index": None, "reason": "Причина"},
+    ]:
+        result = run_agent("hail", "факты", CLAUSES, FakeModel(json.dumps(data)))
+        assert result["status"] == "error" and result["verdict"] is None

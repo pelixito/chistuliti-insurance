@@ -55,6 +55,8 @@ def build_agent(model):
             status, reason = answer.get("status"), answer.get("reason")
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError()
+            if status == "decided" and answer.get("outcome") == "insufficient_evidence" and "clause_index" in answer and answer["clause_index"] is None:
+                return {"result": {"status": "insufficient_evidence", "verdict": None, "message": reason}}
             if status == "insufficient_evidence":
                 if answer.get("outcome") is not None or answer.get("clause_index") is not None:
                     raise ValueError()
