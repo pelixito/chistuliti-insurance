@@ -1,0 +1,149 @@
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import agent_cli
+
+
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "agent-hail.json"
+EXPLANATIONS = (
+    {"explanation": "Полис покрывает ущерб от града."},
+    {"explanation": "Износ не покрывается."},
+)
+DECISION = {"status": "decided", "outcome": "payout", "clause_index": 0, "reason": "Ущерб от града покрывается."}
+
+
+class Model:
+    def __init__(self, *responses):
+        self.responses = iter(responses)
+        self.calls = 0
+
+    def invoke(self, messages):
+        self.calls += 1
+        response = next(self.responses)
+        if isinstance(response, Exception):
+            raise response
+        return SimpleNamespace(content=json.dumps(response, ensure_ascii=False))
+
+
+def fact_check(status):
+    return {"facts": [{"fact": "Сумма ущерба выше франшизы.", "status": status}], "reason": "Проверка суммы ущерба."}
+
+
+def test_combined_cli_uses_existing_json_and_copies_sources(monkeypatch, capsys):
+    model = Model(*EXPLANATIONS, DECISION, fact_check("confirmed"))
+    monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
+    monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
+    monkeypatch.setattr(sys, "argv", ["agent_cli", "--explain", str(EXAMPLE)])
+
+    assert agent_cli.main() == 0
+
+    output = capsys.readouterr()
+    report = json.loads(output.out)
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    assert output.err == ""
+    assert report["status"] == "ok" and report["event_id"] == data["event_id"]
+    assert "Сверка с PDF не проводилась." in report["source_note"]
+    items = report["explanations"]["items"]
+    assert [item["explanation"] for item in items] == [answer["explanation"] for answer in EXPLANATIONS]
+    assert [(item["quote"], item["source"]) for item in items] == [
+        (clause["quote"], clause["source"]) for clause in data["clauses"]
+    ]
+    assert report["verdict_result"]["status"] == "decided"
+    verdict = report["verdict_result"]["verdict"]
+    assert verdict["outcome"] == "payout"
+    assert verdict["reason"] == DECISION["reason"]
+    for field in ("quote", "source", "limit_rub", "deductible_rub"):
+        assert verdict[field] == data["clauses"][0][field]
+    assert model.calls == 4
+
+
+@pytest.mark.parametrize(
+    "fail_explanation,fail_verdict,expected_items",
+    [
+        (False, True, ["ok", "ok"]),
+        (True, False, ["error", "ok"]),
+        (True, True, ["error", "ok"]),
+    ],
+)
+def test_combined_demo_keeps_usable_results(fail_explanation, fail_verdict, expected_items):
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    error = RuntimeError("PRIVATE_SECRET")
+    model = Model(
+        error if fail_explanation else EXPLANATIONS[0],
+        EXPLANATIONS[1],
+        DECISION,
+        error if fail_verdict else fact_check("confirmed"),
+    )
+    report = agent_cli.run_demo(data, model)
+
+    assert report["status"] == "partial_error"
+    assert [item["status"] for item in report["explanations"]["items"]] == expected_items
+    assert report["verdict_result"]["status"] == ("error" if fail_verdict else "decided")
+    assert "PRIVATE_SECRET" not in json.dumps(report)
+    assert model.calls == 4
+
+
+@pytest.mark.parametrize("with_explanation", [False, True])
+def test_combined_cli_prints_errors_and_returns_one(monkeypatch, capsys, with_explanation):
+    error = RuntimeError("PRIVATE_SECRET")
+    model = Model(EXPLANATIONS[0] if with_explanation else error, error, error)
+    monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
+    monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
+    monkeypatch.setattr(sys, "argv", ["agent_cli", "--explain", str(EXAMPLE)])
+
+    assert agent_cli.main() == 1
+
+    output = capsys.readouterr()
+    report = json.loads(output.out)
+    assert report["status"] == ("partial_error" if with_explanation else "error")
+    assert report["verdict_result"]["verdict"] is None
+    assert report["verdict_result"]["message"]
+    assert report["explanations"]["items"][1]["message"]
+    if with_explanation:
+        assert report["explanations"]["items"][0]["explanation"] == EXPLANATIONS[0]["explanation"]
+    else:
+        assert report["explanations"]["items"][0]["message"]
+    assert "PRIVATE_SECRET" not in output.out + output.err
+    assert model.calls == 3
+
+
+def test_combined_demo_treats_missing_evidence_as_a_result():
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    model = Model(*EXPLANATIONS, DECISION, fact_check("unknown"))
+
+    report = agent_cli.run_demo(data, model)
+
+    assert report["status"] == "ok"
+    assert report["explanations"]["status"] == "ok"
+    assert report["verdict_result"]["status"] == "insufficient_evidence"
+    assert report["verdict_result"]["verdict"] is None
+    assert "Сумма ущерба выше франшизы." in report["verdict_result"]["message"]
+
+
+@pytest.mark.parametrize("invalid", [{"event_id": " "}, {"facts": None}, {"clauses": []}])
+def test_invalid_demo_input_never_reaches_model(invalid):
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    model = Model()
+
+    with pytest.raises(ValueError):
+        agent_cli.run_demo({**data, **invalid}, model)
+
+    assert model.calls == 0
+
+
+@pytest.mark.parametrize("field,value", [("source", {}), ("limit_rub", True), ("deductible_rub", -1)])
+def test_invalid_second_clause_never_reaches_model(field, value):
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    data["clauses"][1][field] = value
+    model = Model()
+
+    with pytest.raises(ValueError):
+        agent_cli.run_demo(data, model)
+
+    assert model.calls == 0
