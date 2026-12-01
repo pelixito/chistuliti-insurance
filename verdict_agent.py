@@ -91,10 +91,19 @@ def build_agent(model):
             reason = check["reason"]
             if not isinstance(facts, list) or not facts or not isinstance(reason, str) or not reason.strip():
                 raise ValueError()
+            aliases = {"подтверждено": "confirmed", "опровергнуто": "refuted", "неизвестно": "unknown"}
+            statuses = []
             for fact in facts:
-                if not isinstance(fact, dict) or not isinstance(fact.get("fact"), str) or not fact["fact"].strip() or fact.get("status") not in ("confirmed", "refuted", "unknown"):
+                if not isinstance(fact, dict) or not isinstance(fact.get("fact"), str) or not fact["fact"].strip():
                     raise ValueError()
-            missing = [fact["fact"] for fact in facts if fact["status"] == "unknown"]
+                status = fact.get("status")
+                if not isinstance(status, str):
+                    raise ValueError()
+                status = aliases.get(status, status)
+                if status not in ("confirmed", "refuted", "unknown"):
+                    raise ValueError()
+                statuses.append(status)
+            missing = [fact["fact"] for fact, status in zip(facts, statuses) if status == "unknown"]
             if missing:
                 return {"result": {"status": "insufficient_evidence", "verdict": None, "message": "Неизвестны необходимые факты: " + "; ".join(missing)}}
             return {}

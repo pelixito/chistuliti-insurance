@@ -115,3 +115,18 @@ def test_diagnostics_identify_stage_without_model_content():
         assert result["status"] == "error" and result["verdict"] is None
         assert "факт" in result["message"].lower() and word.lower() in result["message"].lower()
         assert secret not in result["message"]
+
+
+def test_russian_fact_statuses_and_unknown_labels():
+    class Model:
+        def __init__(self, status):
+            self.status = status
+            self.calls = 0
+
+        def invoke(self, messages):
+            self.calls += 1
+            content = response("decided", "payout", 0) if self.calls == 1 else json.dumps({"facts": [{"fact": "Важный факт", "status": self.status}], "reason": "Объяснение"}, ensure_ascii=False)
+            return type("Response", (), {"content": content})()
+
+    for label, expected in [("подтверждено", "decided"), ("опровергнуто", "decided"), ("неизвестно", "insufficient_evidence"), ("возможно", "error")]:
+        assert run_agent("hail", "факты", CLAUSES, Model(label))["status"] == expected
