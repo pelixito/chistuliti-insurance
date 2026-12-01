@@ -239,12 +239,15 @@ def test_invalid_fact_status_has_safe_specific_diagnostic():
 
 
 @pytest.mark.parametrize("coverage,exclusion,proposed,expected", [
-    ("confirmed", "confirmed", "payout", "denied"),
-    ("refuted", "confirmed", "payout", "denied"),
-    ("unknown", "confirmed", "payout", "denied"),
+    ("confirmed", "confirmed", "payout", "error"),
+    ("refuted", "confirmed", "payout", "error"),
+    ("unknown", "confirmed", "payout", "error"),
     ("refuted", "refuted", "payout", "error"),
-    ("confirmed", "refuted", "denied", "payout"),
+    ("confirmed", "refuted", "denied", "error"),
     ("unknown", "refuted", "payout", "insufficient_evidence"),
+    ("confirmed", "confirmed", "denied", "denied"),
+    ("unknown", "confirmed", "denied", "denied"),
+    ("confirmed", "refuted", "payout", "payout"),
     ("confirmed", "unknown", "payout", "insufficient_evidence"),
 ])
 def test_verdict_agrees_with_clause_applicability(coverage, exclusion, proposed, expected):
@@ -260,8 +263,6 @@ def test_verdict_agrees_with_clause_applicability(coverage, exclusion, proposed,
         assert verdict["outcome"] == expected
         assert verdict["source"] == CLAUSES[index]["source"]
         assert verdict["quote"] == CLAUSES[index]["quote"]
-        if proposed != expected:
-            assert verdict["reason"] == checks[1 - index]["fact"]
     else:
         assert result["status"] == expected and result["verdict"] is None
 
