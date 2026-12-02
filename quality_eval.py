@@ -122,7 +122,7 @@ def evaluate(gold, run, validator, documents, normalize, *, acceptance=True):
         raise ValueError("acceptance requires 25 cases and at least five documents")
 
     details = []
-    tp = fp = fn = matches = eligible = found = scored_gaps = 0
+    tp = fp = fn = matches = eligible = found = scored_gaps = unscored_exclusions = 0
     for identifier, expected in expected_cases.items():
         actual = actual_cases.get(identifier, {})
         response = actual.get("response")
@@ -147,19 +147,31 @@ def evaluate(gold, run, validator, documents, normalize, *, acceptance=True):
             verdict_error = "different_verdict"
         matches += matched
 
+        annotation_errors = {}
+        if usable:
+            for field in ("exclusions", "gaps"):
+                values = actual.get(field)
+                if not isinstance(values, list) or any(
+                    not isinstance(value, str) or not value.strip() for value in values
+                ):
+                    annotation_errors[field] = "expected a list of non-empty identifiers"
+
         wanted = Counter(expected["exclusions"])
-        predicted = Counter(actual["exclusions"] if usable else [])
+        exclusions_annotated = "exclusions" not in annotation_errors
+        predicted = Counter(actual["exclusions"] if usable and exclusions_annotated else [])
         correct = wanted & predicted
         extra = predicted - wanted
-        missed = wanted - predicted
+        missed = wanted - predicted if exclusions_annotated else Counter()
+        unscored_exclusions += not exclusions_annotated
         tp += correct.total()
         fp += extra.total()
         fn += missed.total()
         gaps = set(expected["gaps"])
-        seen = set(actual["gaps"] if usable else [])
+        gaps_scored = usable and "gaps" not in annotation_errors
+        seen = set(actual["gaps"] if gaps_scored else [])
         eligible += len(gaps)
         found += len(gaps & seen)
-        if usable:
+        if gaps_scored:
             scored_gaps += len(gaps)
         details.append({
             "id": identifier,
@@ -171,6 +183,7 @@ def evaluate(gold, run, validator, documents, normalize, *, acceptance=True):
             ),
             "verdict_error": verdict_error,
             "schema_errors": errors,
+            "annotation_errors": annotation_errors,
             "quotes": [
                 {**citation, "status": quote_status(documents, citation, normalize)}
                 for citation in (
@@ -181,16 +194,19 @@ def evaluate(gold, run, validator, documents, normalize, *, acceptance=True):
             "fp": list(extra.elements()),
             "fn": list(missed.elements()),
             "found_gaps": sorted(gaps & seen),
-            "missed_gaps": sorted(gaps - seen),
+            "missed_gaps": sorted(gaps - seen) if gaps_scored else [],
+            "unscored_gaps": [] if gaps_scored else sorted(gaps),
             "unexpected_gaps": sorted(seen - gaps),
         })
 
-    precision = ratio(tp, tp + fp)
+    precision = None if unscored_exclusions else ratio(tp, tp + fp)
     agreement = matches / len(expected_cases)
     return {
         "configuration": run.get("configuration"),
         "tp": tp, "fp": fp, "fn": fn,
-        "precision": precision, "recall": ratio(tp, tp + fn),
+        "precision": precision,
+        "recall": None if unscored_exclusions else ratio(tp, tp + fn),
+        "unscored_exclusion_cases": unscored_exclusions,
         "matched": matches, "mismatched": len(expected_cases) - matches,
         "agreement": agreement,
         "found_gaps": found, "gold_gaps": eligible,
@@ -198,7 +214,8 @@ def evaluate(gold, run, validator, documents, normalize, *, acceptance=True):
         "gap_recall": ratio(found, eligible) if scored_gaps == eligible else None,
         "precision_target": threshold(
             precision if acceptance else None, 0.85,
-            "no predicted exclusions" if acceptance else "pilot run",
+            ("missing or invalid exclusion annotations" if unscored_exclusions
+             else "no predicted exclusions") if acceptance else "pilot run",
         ),
         "agreement_target": threshold(
             agreement if acceptance else None, 0.80, "pilot run"
@@ -230,7 +247,7 @@ def compare_modes(baseline, audited, formula, *, acceptance=True):
     elif formula is None:
         reason = "uplift formula has not been selected"
     elif baseline.get("unscored_gaps") or audited.get("unscored_gaps"):
-        reason = "missing or invalid responses for cases with annotated gaps"
+        reason = "missing or invalid responses or gap annotations"
     elif difference is None:
         reason = "no annotated gaps"
     else:
@@ -241,12 +258,14 @@ def compare_modes(baseline, audited, formula, *, acceptance=True):
         reviewed = audited_cases[case["id"]]
         before_found = set(case["found_gaps"])
         after_found = set(reviewed["found_gaps"])
-        for gap in sorted(before_found | set(case["missed_gaps"])):
+        before_unscored = set(case["unscored_gaps"])
+        after_unscored = set(reviewed["unscored_gaps"])
+        for gap in sorted(before_found | set(case["missed_gaps"]) | before_unscored):
             paired_gaps.append({
                 "case_id": case["id"],
                 "gap": gap,
-                "without_auditor": None if case["run_error"] or case["schema_errors"] else gap in before_found,
-                "with_auditor": None if reviewed["run_error"] or reviewed["schema_errors"] else gap in after_found,
+                "without_auditor": None if gap in before_unscored else gap in before_found,
+                "with_auditor": None if gap in after_unscored else gap in after_found,
             })
     return {
         "baseline_gap_recall": before,
