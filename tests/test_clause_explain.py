@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -24,6 +25,40 @@ def test_explanation_and_evidence_copied_from_input():
     model = Model(json.dumps({"explanation": "Повреждение из-за износа не оплачивается.", "quote": "Выдуманная цитата"}, ensure_ascii=False))
     result = explain_clause(CLAUSE, model)
     assert result == {"status": "ok", "explanation": "Повреждение из-за износа не оплачивается.", "quote": CLAUSE["quote"], "source": CLAUSE["source"], "message": None}
+    assert model.calls == 1
+
+
+def test_deductible_examples_preserve_calculation_and_evidence_without_model():
+    path = Path(__file__).resolve().parents[1] / "examples" / "explain-deductible.json"
+    clauses = json.loads(path.read_text(encoding="utf-8"))["clauses"]
+    model = Model(RuntimeError("Модель не должна вызываться"))
+
+    report = explain_clauses(clauses, model)
+
+    assert report["status"] == "ok"
+    assert model.calls == 0
+    amount, rule = report["items"]
+    assert amount["explanation"] == "Франшиза составляет 12 000 ₽. В этом пункте не сказано, как её применяют."
+    assert rule["explanation"] == (
+        "Если рассчитанное страховое возмещение больше 12 000 ₽, "
+        "из него вычитают 12 000 ₽. При возмещении 12 000 ₽ или меньше выплаты нет."
+    )
+    for item, clause in zip(report["items"], clauses):
+        assert item["quote"] == clause["quote"]
+        assert item["source"] == clause["source"]
+
+
+def test_different_deductible_thresholds_are_not_collapsed():
+    clause = {
+        **CLAUSE,
+        "kind": "limit",
+        "quote": (
+            "Франшиза составляет 12 000 рублей. Если рассчитанное страховое возмещение превышает 15 000 рублей, "
+            "из него вычитают сумму франшизы. Если возмещение не превышает 15 000 рублей, выплата не производится."
+        ),
+    }
+    model = Model('{"explanation":"Порог 15 000 ₽, франшиза 12 000 ₽."}')
+    assert explain_clause(clause, model)["explanation"] == "Порог 15 000 ₽, франшиза 12 000 ₽."
     assert model.calls == 1
 
 
