@@ -3,69 +3,163 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#e1f4ec">
-  <meta name="description" content="Разбирайтесь в условиях полиса и проверяйте страховые черновики на пропущенные пункты и расплывчатые формулировки.">
-  <title>Страховой разбор — о сервисе</title>
+  <meta name="theme-color" content="#123c30">
+  <meta name="description" content="Соберите полисы в одном месте, разберите покрытие и исключения на примере КАСКО и проверьте формулировки страхового черновика.">
+  <title>Страховой разбор — полис простыми словами</title>
+  <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="home.css">
   <script src="home.js" defer></script>
 </head>
 <body class="home">
-  <div class="home-shell">
-    <header class="masthead">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 22s7-3.2 7-10V5l-7-3-7 3v7c0 6.8 7 10 7 10Z"/><path d="m9 11.5 2 2 4-4"/></svg></span>
-        <span>Страховой разбор</span>
-      </div>
+  <a class="skip-link" href="#main">К содержанию</a>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 9V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1"/><path d="M4.6 10H21a1 1 0 0 1 1 1.2l-1.5 7a2 2 0 0 1-2 1.6H5a2 2 0 0 1-2-2l-.4-6.1A1.6 1.6 0 0 1 4.6 10Z"/></symbol>
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M20.5 11.5a8.6 8.6 0 0 1-9 8.1 10.1 10.1 0 0 1-3.6-.7L3 20.5l1.4-4.6A7.8 7.8 0 0 1 3 11.5a8.5 8.5 0 0 1 8.8-8.1 8.5 8.5 0 0 1 8.7 8.1Z"/><path d="M7.8 10.1h8m-8 3.5h5.2"/></symbol>
+    <symbol id="pen" viewBox="0 0 24 24"><path d="M11 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V13"/><path d="m10 14 .7-3.4 7.8-7.8a1.7 1.7 0 0 1 2.4 2.4l-7.8 7.9L10 14Zm6.8-9.4L19.3 7"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 22s8-3.5 8-11V5l-8-3-8 3v6c0 7.5 8 11 8 11Z"/><path d="m8.6 11.8 2.2 2.3 4.7-5"/></symbol>
+    <symbol id="car" viewBox="0 0 24 24"><path d="m5 11 1.6-4.6A2 2 0 0 1 8.5 5h7a2 2 0 0 1 1.9 1.4L19 11M5 11h14a2 2 0 0 1 2 2v4H3v-4a2 2 0 0 1 2-2Zm1 6v2m12-2v2M6.5 14h2m7 0h2"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4.5V17"/></symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="page-width header-inner">
+      <a class="brand" href="index.html" aria-label="Страховой разбор — на главную"><img class="brand-mark" src="assets/brand.svg" width="40" height="40" alt="">Страховой разбор</a>
+      <nav class="site-nav" aria-label="На главной странице">
+        <a href="#tools">Возможности</a>
+        <a href="#example">Пример разбора</a>
+        <a href="#questions">Вопросы</a>
+      </nav>
       <div class="masthead-actions">
-        <button class="home-button quiet" type="button" data-account="login" aria-haspopup="dialog">Войти</button>
+        <button class="home-button bare" type="button" data-account="login" aria-haspopup="dialog">Войти</button>
         <button class="home-button solid" type="button" data-account="register" aria-haspopup="dialog">Регистрация</button>
       </div>
-    </header>
+    </div>
+  </header>
 
-    <main>
-      <section class="intro" aria-labelledby="intro-title">
-        <div class="intro-copy">
-          <h1 id="intro-title">Читайте и пишите <span>страховые документы</span></h1>
-          <p>Разберитесь в покрытии и исключениях на учебном примере. Проверьте свой черновик, чтобы увидеть, какие условия пропущены, а какие стоит уточнить.</p>
-          <div class="intro-actions">
-            <a class="home-button solid" href="workspace.html">Открыть мои полисы</a>
-            <a class="text-link" href="draft.html">Проверить черновик</a>
+  <main class="home-main" id="main">
+    <div class="road-scene" aria-hidden="true">
+      <div class="road-frame">
+        <img class="road-background" src="assets/kasko-road-background.webp" width="1536" height="1024" alt="" fetchpriority="high">
+        <div class="road-car">
+          <div class="car-exhaust">
+            <span class="exhaust-puff"></span>
+            <span class="exhaust-puff"></span>
+            <span class="exhaust-puff"></span>
+          </div>
+          <div class="car-surface">
+            <img class="car-body" src="assets/kasko-car-lighting.webp" width="960" height="640" alt="" fetchpriority="high">
+            <span class="car-reflection reflection-roof"></span>
+            <span class="car-reflection reflection-hood"></span>
+            <span class="car-reflection reflection-windscreen"></span>
+            <span class="car-reflection reflection-rear-window"></span>
           </div>
         </div>
-        <img class="intro-art" src="assets/policy.jpg" width="900" height="600" alt="">
-      </section>
+      </div>
+    </div>
 
-      <section class="example" id="example" aria-labelledby="example-title">
-        <div class="example-copy">
-          <h2 id="example-title">Как работает разбор</h2>
-          <p>В учебном чате можно проверить, что сказано об угоне в полисе и приложенных правилах.</p>
-          <a class="text-link" href="workspace.html#demo">Попробовать учебный чат</a>
+    <section class="intro page-width" aria-labelledby="intro-title">
+      <div class="intro-copy">
+        <p class="policy-types">КАСКО <span>/</span> ОСАГО <span>/</span> ДМС</p>
+        <h1 id="intro-title">Страховой полис<br><em>простыми словами</em></h1>
+        <p class="intro-description">Соберите полисы в одном месте. Узнайте на примере КАСКО, какие события покрывает страховка, или проверьте условия в своём черновике.</p>
+        <div class="intro-actions">
+          <a class="home-button lime" href="workspace.html"><svg class="icon" aria-hidden="true"><use href="#folder"/></svg>Открыть мои полисы</a>
+          <a class="hero-link" href="draft.html">Проверить черновик</a>
         </div>
-        <div class="chat-example" role="group" aria-label="Пример диалога по учебному полису КАСКО">
-          <p class="sample-question">Автомобиль угнали. Оба комплекта ключей не переданы.</p>
-          <p class="sample-answer">В этом учебном случае применяется исключение. Основание — пункт 12.1 на странице 12 правил.</p>
-        </div>
-      </section>
+      </div>
+    </section>
 
-      <section class="example" aria-labelledby="draft-example-title">
-        <div class="example-copy">
-          <h2 id="draft-example-title">Помощник по составлению документов</h2>
-          <p>Начните с шаблона или вставьте свой текст. Помощник проверит покрытие, исключения, сроки и порядок обращения. Для пропущенных условий он подскажет, что дописать.</p>
-          <a class="home-button quiet" href="draft.html">Открыть редактор черновика</a>
-        </div>
-        <div class="chat-example" role="group" aria-label="Пример замечания к черновику">
-          <p class="sample-question">Об угоне необходимо сообщить как можно скорее.</p>
-          <p class="sample-answer">Уточните, за сколько часов или дней нужно сообщить об угоне и с какого момента отсчитывается срок.</p>
-        </div>
-      </section>
+    <a class="photo-caption" href="#example"><svg class="icon" aria-hidden="true"><use href="#car"/></svg>Пример по КАСКО</a>
 
-      <section class="library-info" aria-labelledby="library-title">
-        <h2 id="library-title">Где хранятся полисы</h2>
-        <p>Добавьте PDF до 25 МБ и выберите вид страхования. Документ сохранится в вашем браузере. При следующем посещении его можно открыть в разделе «Мои полисы».</p>
-      </section>
-    </main>
-  </div>
+    <div class="home-content">
+      <div class="page-width">
+        <section class="tools-section section-space" id="tools" aria-labelledby="tools-title">
+          <div class="section-heading">
+            <h2 id="tools-title">С чего начать</h2>
+            <p>Все три инструмента доступны без регистрации.</p>
+          </div>
+          <div class="tool-grid">
+            <article class="tool-card library-card">
+              <div class="tool-icon"><svg class="icon" aria-hidden="true"><use href="#folder"/></svg></div>
+              <h3>Собрать свои полисы</h3>
+              <p>Добавьте PDF в папку КАСКО, ОСАГО или ДМС. Документы можно открывать и перечитывать прямо в браузере.</p>
+              <a class="card-link" href="workspace.html">Перейти к полисам</a>
+            </article>
+            <article class="tool-card chat-card">
+              <div class="tool-icon"><svg class="icon" aria-hidden="true"><use href="#chat"/></svg></div>
+              <h3>Разобрать ситуацию</h3>
+              <p>Спросите в учебном чате, что покрывает полис КАСКО, какие есть исключения и как франшиза влияет на выплату.</p>
+              <a class="card-link" href="workspace.html#demo">Попробовать чат</a>
+            </article>
+            <article class="tool-card editor-card">
+              <div class="tool-icon"><svg class="icon" aria-hidden="true"><use href="#pen"/></svg></div>
+              <h3>Проверить черновик</h3>
+              <p>Вставьте свой текст или начните с шаблона. Редактор отметит пропущенные условия и подскажет, что уточнить.</p>
+              <a class="card-link" href="draft.html">Открыть редактор</a>
+            </article>
+          </div>
+        </section>
+
+        <section class="case-section section-space" id="example" aria-labelledby="case-title">
+          <div class="case-copy">
+            <p class="section-label"><svg class="icon" aria-hidden="true"><use href="#car"/></svg>Учебный пример · КАСКО</p>
+            <h2 id="case-title">Что будет, <br>если пойдёт <em>град?</em></h2>
+            <p>Покрытие отвечает на вопрос «какой ущерб застрахован?». Франшиза определяет, какая часть расходов останется на вас. На одном примере видно, как работают оба условия.</p>
+            <a class="home-button solid" href="workspace.html#demo">Открыть учебный чат</a>
+          </div>
+          <div class="sample-chat" role="group" aria-label="Диалог по учебному полису">
+            <div class="sample-chat-heading"><span class="sample-avatar"><svg class="icon" aria-hidden="true"><use href="#shield"/></svg></span><strong>Разбор полиса КАСКО</strong></div>
+            <div class="sample-messages">
+              <p class="sample-question">Град помял крышу машины. Это покрывает полис?</p>
+              <p class="sample-answer">Да. В учебном полисе повреждения от града входят в покрытие. Из суммы возмещения вычтут франшизу <strong>15&nbsp;000&nbsp;₽</strong>.</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="wording-section section-space" aria-labelledby="wording-title">
+          <img class="wording-photo" src="assets/policy-desk.webp" width="1100" height="733" loading="lazy" decoding="async" alt="">
+          <div class="wording-copy">
+            <p class="section-label"><svg class="icon" aria-hidden="true"><use href="#pen"/></svg>Проверка черновика</p>
+            <h2 id="wording-title">Как уточнить <em>условие</em></h2>
+            <blockquote>«Об угоне необходимо сообщить страховщику <mark>как можно скорее</mark>».</blockquote>
+            <p>Из этой фразы непонятно, есть ли у вас час или несколько дней. Редактор выделит её и предложит указать точный срок и момент, с которого он отсчитывается. Согласованные условия вы вписываете сами.</p>
+            <a class="home-button quiet" href="draft.html">Проверить свой текст</a>
+          </div>
+        </section>
+
+        <section class="questions-section section-space" id="questions" aria-labelledby="questions-title">
+          <h2 id="questions-title">Перед началом <br><em>работы</em></h2>
+          <div class="questions-list">
+            <details open>
+              <summary>Как добавить полис и где он сохранится?</summary>
+              <p>Откройте «Мои полисы», выберите или перетащите один PDF размером до 25 МБ и укажите папку. При следующем посещении файл будет доступен в том же браузере на этом устройстве. После очистки данных сайта его потребуется добавить снова.</p>
+            </details>
+            <details>
+              <summary>Можно ли задать вопрос по своему PDF?</summary>
+              <p>Свой PDF можно сохранить и открыть для чтения. Ответы в чате пока доступны на учебном полисе КАСКО. В нём можно посмотреть условия примера и спросить о покрытии, исключениях или ДТП.</p>
+            </details>
+            <details>
+              <summary>Что именно проверяет редактор черновика?</summary>
+              <p>В чек-листе семь пунктов — покрытие, исключения, период действия, срок и способ уведомления, документы для обращения и условия выплаты. Если какого-то пункта нет, редактор предложит заготовку. Её можно добавить в черновик, заполнить и запустить проверку ещё раз.</p>
+            </details>
+            <details>
+              <summary>Нужна ли регистрация для начала работы?</summary>
+              <p>Можно сразу начать как гость. Папки с полисами, учебный чат и проверка черновика уже доступны. Вход и регистрация находятся в разработке.</p>
+            </details>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="page-width footer-inner">
+      <a class="brand" href="index.html"><img class="brand-mark" src="assets/brand.svg" width="40" height="40" alt="">Страховой разбор</a>
+      <nav aria-label="Инструменты"><a href="workspace.html">Мои полисы</a><a href="draft.html">Редактор черновика</a></nav>
+      <span class="footer-privacy"><svg class="icon" aria-hidden="true"><use href="#lock"/></svg>Файлы остаются в браузере</span>
+    </div>
+  </footer>
 
   <dialog id="auth-notice" aria-labelledby="notice-title" aria-describedby="notice-description">
     <form method="dialog">

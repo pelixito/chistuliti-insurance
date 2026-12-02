@@ -3,24 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#e1f4ec">
+  <meta name="theme-color" content="#154a36">
   <title>Проверка черновика · Страховой разбор</title>
+  <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="home.css">
   <link rel="stylesheet" href="draft.css">
   <script src="draft.js" defer></script>
 </head>
-<body class="home">
-  <div class="home-shell">
-    <header class="masthead">
-      <a class="brand" href="index.html">Страховой разбор</a>
+<body class="draft-page">
+  <a class="skip-link" href="#draft-title">К редактору</a>
+  <header class="site-header">
+    <div class="page-width header-inner">
+      <a class="brand" href="index.html"><img class="brand-mark" src="assets/brand.svg" width="40" height="40" alt="">Страховой разбор</a>
       <a class="home-button quiet" href="workspace.html">Мои полисы</a>
-    </header>
-
-    <main>
+    </div>
+  </header>
+  <main class="page-width draft-main">
       <section class="draft-heading" aria-labelledby="draft-title">
-        <h1 id="draft-title">Помощник по черновику</h1>
-        <p>Составьте документ по шаблону или вставьте свой текст. Проверка отметит пропущенные пункты, незаполненные поля и расплывчатые формулировки.</p>
+        <h1 id="draft-title">Проверка <em>черновика</em></h1>
+        <p>Начните с шаблона или вставьте свой текст. Редактор найдёт пропущенные пункты, незаполненные поля и условия, которые можно сформулировать точнее.</p>
       </section>
       <div class="draft-grid">
         <form class="draft-panel" id="draft-form">
@@ -36,13 +38,12 @@
           <button class="home-button solid" type="submit">Проверить черновик</button>
         </form>
 
-        <section class="draft-panel" aria-labelledby="review-title">
+        <section class="draft-panel review-panel" aria-labelledby="review-title">
           <h2 id="review-title">Что уточнить</h2>
-          <p class="review-status" id="review-status" role="status">Здесь появятся замечания и варианты формулировок.</p>
+          <p class="review-status" id="review-status" role="status">После проверки здесь появятся замечания. Для каждого пропущенного условия можно будет добавить заготовку в текст.</p>
           <ul class="review-list" id="review-list"></ul>
         </section>
       </div>
-    </main>
-  </div>
+  </main>
 </body>
 </html>
