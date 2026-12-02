@@ -1,3 +1,4 @@
+import hashlib
 import json
 from copy import deepcopy
 import subprocess
@@ -240,16 +241,22 @@ def write_text_pdf(path, text):
     writer.write(path)
 
 
-def test_cli_with_pdf_and_report(tmp_path):
-    write_text_pdf(tmp_path / "policy.pdf", "Hail is covered.")
+@pytest.mark.parametrize("wrong_pdf", [False, True])
+def test_cli_with_pdf_and_report(tmp_path, wrong_pdf):
+    pdf = tmp_path / "policy.pdf"
+    write_text_pdf(pdf, "Hail is covered.")
+    document_id = "0" * 64 if wrong_pdf else hashlib.sha256(pdf.read_bytes()).hexdigest()
     gold = {"version": "test", "cases": [
         {"id": "test", "decision": "paid", "exclusions": [], "gaps": ["G"]}
     ]}
-    case = {"id": "test", "response": RESPONSE, "exclusions": []}
+    verdict = {**RESPONSE["verdict"], "source": {
+        **RESPONSE["verdict"]["source"], "document_id": document_id,
+    }}
+    case = {"id": "test", "response": {**RESPONSE, "verdict": verdict}, "exclusions": []}
     baseline = {"gold_version": "test", "configuration": {}, "cases": [{**case, "gaps": []}]}
     audited = {**baseline, "cases": [{**case, "gaps": ["G"]}]}
     inputs = {"gold": gold, "schema": SCHEMA,
-              "sources": {"pdf": "policy.pdf", "missing": "missing.pdf"},
+              "sources": {document_id: "policy.pdf", "missing": "missing.pdf"},
               "baseline": baseline, "audited": audited}
     report_path = tmp_path / "report.json"
     script = Path(__file__).resolve().parents[1] / "quality_eval.py"
@@ -260,7 +267,12 @@ def test_cli_with_pdf_and_report(tmp_path):
         command.extend([f"--{label}", str(path)])
     subprocess.run(command, check=True, capture_output=True)
     report = json.loads(report_path.read_text(encoding="utf-8"))
-    assert report["with_auditor"]["cases"][0]["quotes"][0]["status"] == "matched"
+    quote = report["with_auditor"]["cases"][0]["quotes"][0]
+    if wrong_pdf:
+        assert quote["status"] == "missing_document"
+        assert report["source_errors"][document_id] == "PDF SHA-256 does not match document ID"
+    else:
+        assert quote["status"] == "matched"
     assert report["ablation"]["audited_gap_recall"] == 1
     assert report["ablation"]["uplift_target"]["status"] == "unchecked"
     assert "missing" in report["source_errors"]

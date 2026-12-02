@@ -5,6 +5,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import re
 
 
 def ratio(numerator, denominator):
@@ -298,6 +299,10 @@ def main():
             try:
                 with path.open("rb") as stream:
                     source_hashes[identifier] = hashlib.file_digest(stream, "sha256").hexdigest()
+                    if (re.fullmatch(r"[a-f0-9]{64}", identifier)
+                            and identifier != source_hashes[identifier]):
+                        source_errors[identifier] = "PDF SHA-256 does not match document ID"
+                        continue
                     stream.seek(0)
                     documents[identifier] = [page.extract_text() for page in PdfReader(stream).pages]
             except (OSError, PyPdfError) as error:
