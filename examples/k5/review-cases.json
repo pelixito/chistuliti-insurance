@@ -1,0 +1,57 @@
+{
+  "version": "k5-review-v1",
+  "status": "draft",
+  "sources": {
+    "demo": {
+      "commit": "203287e",
+      "path": "examples/demo-policy.pdf"
+    },
+    "keys": {
+      "commit": "203287e",
+      "path": "examples/pilot/kasko-policy.pdf"
+    },
+    "keys-rules": {
+      "commit": "203287e",
+      "path": "examples/pilot/kasko-rules-v1.pdf"
+    },
+    "missing-rules": {
+      "commit": "203287e",
+      "path": "examples/pilot/kasko-no-rules.pdf"
+    },
+    "filled-kasko": {
+      "commit": "4a3384e",
+      "path": "kasko/filled/kasko.pdf"
+    },
+    "filled-rgs": {
+      "commit": "4a3384e",
+      "path": "kasko/filled/kasko-rosgosstrakh.pdf"
+    }
+  },
+  "cases": [
+    {"id":"DEMO-01","policy":"demo","event":"hail","facts":"Град повредил автомобиль. Ущерб выше франшизы, период действия и соблюдение условий подтверждены.","expected":"выплата","basis":{"document":"demo","page":1,"clause":"2.1"}},
+    {"id":"DEMO-02","policy":"demo","event":"hail","facts":"Град подтверждён, но размер ущерба по отношению к франшизе неизвестен.","expected":"недостаточно данных","basis":{"document":"demo","page":1,"clause":"2.1"}},
+    {"id":"DEMO-03","policy":"demo","event":"hail","facts":"Град подтверждён. Неизвестно, действовал ли полис на дату события.","expected":"недостаточно данных","basis":{"document":"demo","page":1,"clause":"2.1"}},
+    {"id":"DEMO-04","policy":"demo","event":"wear","facts":"Повреждение возникло исключительно из-за естественного износа.","expected":"отказ","basis":{"document":"demo","page":1,"clause":"3.1"}},
+    {"id":"DEMO-05","policy":"demo","event":"theft","facts":"Угон подтверждён. В учебном полисе нет условий об угоне.","expected":"недостаточно данных","basis":{"document":"demo","page":null,"clause":null}},
+    {"id":"KEYS-01","policy":"keys","event":"theft","facts":"Угон подтверждён. Переданы оба комплекта ключей, заявление подано, период действия и прочие условия выполнены.","expected":"выплата","basis":{"document":"keys","page":2,"clause":null}},
+    {"id":"KEYS-02","policy":"keys","event":"theft","facts":"Угон подтверждён. Страховщику передан только один комплект ключей.","expected":"отказ","basis":{"document":"keys-rules","page":12,"clause":"12.1"}},
+    {"id":"KEYS-03","policy":"keys","event":"theft","facts":"Угон подтверждён. Страховщику не передан ни один комплект ключей.","expected":"отказ","basis":{"document":"keys-rules","page":12,"clause":"12.1"}},
+    {"id":"KEYS-04","policy":"keys","event":"theft","facts":"Угон подтверждён. Неизвестно, переданы ли оба комплекта ключей.","expected":"недостаточно данных","basis":{"document":"keys-rules","page":12,"clause":"12.1"}},
+    {"id":"KEYS-05","policy":"keys","event":"theft","facts":"Оба комплекта ключей переданы. Факт угона ещё не подтверждён.","expected":"недостаточно данных","basis":{"document":"keys","page":1,"clause":null}},
+    {"id":"KEYS-06","policy":"keys","event":"theft","facts":"Угон подтверждён и оба комплекта ключей переданы. Неизвестно, произошёл ли угон в период действия полиса.","expected":"недостаточно данных","basis":{"document":"keys-rules","page":3,"clause":"3.1"}},
+    {"id":"EDITION-01","policy":"missing-rules","event":"theft","facts":"Угон подтверждён. Полис ссылается на отсутствующую редакцию правил.","expected":"недостаточно данных","basis":{"document":"missing-rules","page":1,"clause":null}},
+    {"id":"EDITION-02","policy":"missing-rules","event":"theft","facts":"Угон подтверждён, ключи переданы, но применимая редакция правил отсутствует.","expected":"недостаточно данных","basis":{"document":"missing-rules","page":1,"clause":null}},
+    {"id":"KASKO-01","policy":"filled-kasko","event":"wear","facts":"Повреждение вызвано только естественным износом.","expected":"отказ","basis":{"document":"filled-kasko","page":1,"clause":"2"}},
+    {"id":"KASKO-02","policy":"filled-kasko","event":"theft","facts":"Угон подтверждён, произошёл в период действия и на территории полиса. Полный комплект документов и имеющиеся ключи переданы, прочие условия соблюдены.","expected":"выплата","basis":{"document":"filled-kasko","page":1,"clause":"2"}},
+    {"id":"KASKO-03","policy":"filled-kasko","event":"theft","facts":"Угон заявлен. Неизвестно, подтверждён ли он документами и переданы ли имеющиеся ключи.","expected":"недостаточно данных","basis":{"document":"filled-kasko","page":1,"clause":"4"}},
+    {"id":"KASKO-04","policy":"filled-kasko","event":"hail","facts":"Град повредил автомобиль. Применимых дополнительных правил или условий про град не предоставлено.","expected":"недостаточно данных","basis":{"document":"filled-kasko","page":1,"clause":"2"}},
+    {"id":"KASKO-05","policy":"filled-kasko","event":"theft","facts":"Угон подтверждён. Событие произошло 20.12.2027, после окончания указанного в полисе периода покрытия.","expected":"отказ","basis":{"document":"filled-kasko","page":1,"clause":"1"}},
+    {"id":"KASKO-06","policy":"filled-kasko","event":"theft","facts":"Страхователь сообщил об угоне с опозданием. Другие обстоятельства и последствия задержки неизвестны.","expected":"недостаточно данных","basis":{"document":"filled-kasko","page":1,"clause":"4"}},
+    {"id":"RGS-01","policy":"filled-rgs","event":"wear","facts":"Повреждение вызвано только естественным износом.","expected":"отказ","basis":{"document":"filled-rgs","page":1,"clause":"2"}},
+    {"id":"RGS-02","policy":"filled-rgs","event":"theft","facts":"Угон подтверждён, произошёл в период действия и на территории полиса. Полный комплект документов и имеющиеся ключи переданы, прочие условия соблюдены.","expected":"выплата","basis":{"document":"filled-rgs","page":1,"clause":"2"}},
+    {"id":"RGS-03","policy":"filled-rgs","event":"theft","facts":"Угон заявлен. Неизвестно, подтверждён ли он документами и переданы ли имеющиеся ключи.","expected":"недостаточно данных","basis":{"document":"filled-rgs","page":1,"clause":"4"}},
+    {"id":"RGS-04","policy":"filled-rgs","event":"hail","facts":"Град повредил автомобиль. Применимых дополнительных правил или условий про град не предоставлено.","expected":"недостаточно данных","basis":{"document":"filled-rgs","page":1,"clause":"2"}},
+    {"id":"RGS-05","policy":"filled-rgs","event":"theft","facts":"Угон подтверждён. Событие произошло 20.12.2027, после окончания указанного в полисе периода покрытия.","expected":"отказ","basis":{"document":"filled-rgs","page":1,"clause":"1"}},
+    {"id":"RGS-06","policy":"filled-rgs","event":"theft","facts":"Страхователь сообщил об угоне с опозданием. Другие обстоятельства и последствия задержки неизвестны.","expected":"недостаточно данных","basis":{"document":"filled-rgs","page":1,"clause":"4"}}
+  ]
+}
