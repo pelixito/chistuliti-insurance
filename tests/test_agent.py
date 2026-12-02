@@ -1,5 +1,9 @@
 import json
+from hashlib import sha256
+from pathlib import Path
 
+from policy_cli import main as run_policy_cli
+from quote_verification import verify_quote
 from verdict_agent import run_agent
 
 
@@ -30,6 +34,32 @@ def test_payout_copies_evidence():
     assert result["verdict"]["quote"] == CLAUSES[0]["quote"]
     assert result["verdict"]["source"] == CLAUSES[0]["source"]
     assert result["verdict"]["limit_rub"] == 100000
+
+
+def test_agent_payout_cites_original_pdf_page(capsys):
+    pdf = Path(__file__).resolve().parents[1] / "examples" / "demo-policy.pdf"
+    assert run_policy_cli([str(pdf), "hail"]) == 0
+    extracted = json.loads(capsys.readouterr().out)
+
+    facts = "Град повредил застрахованный автомобиль. Ущерб выше франшизы, условия обращения выполнены."
+    result = run_agent("hail", facts, extracted["clauses"], FakeModel(response("decided", "payout", 0)))
+
+    assert result["status"] == "decided"
+    verdict = result["verdict"]
+    assert verdict["outcome"] == "payout"
+    assert verdict["source"] == {"page": 1, "clause_number": "2.1"}
+    assert verdict["limit_rub"] == 100000
+    assert verdict["deductible_rub"] == 15000
+
+    document_id = sha256(pdf.read_bytes()).hexdigest()
+    policy = {
+        "document_id": document_id,
+        "pages": [{"page_number": page["page"], "text": page["text"]} for page in extracted["policy"]["pages"]],
+    }
+    source = {"document_id": document_id, "page_number": verdict["source"]["page"]}
+    assert extracted["policy"]["source_file"] == pdf.name
+    assert verdict["quote"] == "Покрывается ущерб от града. Лимит выплаты 100 000 руб. Франшиза 15 000 руб."
+    assert verify_quote(policy, verdict["quote"], source)
 
 
 def test_exclusion_and_uncertain():
