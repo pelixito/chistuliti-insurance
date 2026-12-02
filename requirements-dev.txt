@@ -1,2 +1,2 @@
-.
+.[search]
 pytest>=8,<10

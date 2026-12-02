@@ -3,31 +3,17 @@
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
-
-from .models import ClauseFragment, ClauseNumber, NonBlankText, Policy
-from .pdf_ingestion import PdfInputError, read_policy_pdf
-
-
-class RegisteredDocument(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-
-    source: NonBlankText
-    insurer: NonBlankText
-    insurance_type: Literal["kasko", "osago", "dms"]
-    kind: Literal["policy", "rules"]
-    edition: NonBlankText
-    rules: tuple[NonBlankText, ...] = ()
-    overrides: dict[NonBlankText, tuple[ClauseNumber, ...]] = Field(default_factory=dict)
+from .models import ClauseFragment, Policy
+from .pdf_ingestion import PdfInputError
+from .registry import RegisteredDocument, load_document, load_registry
+from .rule_index import semantic_search
 
 
-_REGISTRY = TypeAdapter(dict[NonBlankText, RegisteredDocument])
 _EVENTS = {
     "hail": re.compile(r"\bград(?:а|ом|у|е)?\b", re.IGNORECASE),
     "wear": re.compile(r"\bизнос\w*", re.IGNORECASE),
-    "theft": re.compile(r"\b(?:угон|угна|хищ|похищ)\w*", re.IGNORECASE),
+    "theft": re.compile(r"\b(?:угон|угна|хищ|похищ|краж)\w*", re.IGNORECASE),
 }
 _EXCLUSION = re.compile(
     r"\b(?:не\s+покрыва\w+|не\s+явля\w+\s+страхов\w+\s+случа\w+"
@@ -43,26 +29,27 @@ _MONEY = {
 }
 
 
-def _load(root: Path, entry: RegisteredDocument) -> Policy:
-    source = entry.source
-    target = source if source.lower().startswith(("http://", "https://")) else root / source
-    return read_policy_pdf(target)
-
-
-def _quote(fragment: ClauseFragment, document: Policy, name: str) -> dict:
+def _quote(
+    fragment: ClauseFragment, document: Policy, name: str, entry: RegisteredDocument
+) -> dict:
     return {
         "quote": fragment.text,
         "source": {
             "document_id": document.document_id,
             "source_file": document.source,
             "registry_id": name,
+            "document_kind": entry.kind,
+            "edition": entry.edition,
+            "source_url": str(entry.source_url) if entry.source_url else document.source_url,
             "page": fragment.source.page_number,
             "clause_number": fragment.source.clause_number,
         },
     }
 
 
-def _matching_clauses(document: Policy, name: str, event: str, overridden: tuple[str, ...]):
+def _matching_clauses(
+    document: Policy, name: str, entry: RegisteredDocument, event: str, overridden: tuple[str, ...]
+):
     groups: dict[int, list[ClauseFragment]] = defaultdict(list)
     for index, fragment in enumerate(document.clause_fragments, 1):
         if fragment.source.clause_number not in overridden:
@@ -92,22 +79,24 @@ def _matching_clauses(document: Policy, name: str, event: str, overridden: tuple
 
             yield {
                 "kind": kind,
-                **_quote(fragment, document, name),
+                **_quote(fragment, document, name, entry),
                 **amounts,
                 "supporting_quotes": [
-                    _quote(part, document, name) for part in fragments if part is not fragment
+                    _quote(part, document, name, entry) for part in fragments if part is not fragment
                 ],
             }
 
 
-def prepare_agent_input(registry_path: Path, policy_id: str, event_id: str, facts: str) -> dict:
+def prepare_agent_input(
+    registry_path: Path, policy_id: str, event_id: str, facts: str, *, index_dir: Path | None = None
+) -> dict:
     """Собрать словарь входных данных агента либо указать, чего не хватает."""
     if event_id not in _EVENTS:
         raise ValueError("Допустимые события: hail, wear, theft")
     if not facts.strip():
         raise ValueError("Нужно передать факты события.")
 
-    registry = _REGISTRY.validate_json(registry_path.read_bytes())
+    registry = load_registry(registry_path)
     entry = registry.get(policy_id)
     if entry is None or entry.kind != "policy":
         raise ValueError(f"В реестре нет полиса {policy_id}.")
@@ -129,10 +118,11 @@ def prepare_agent_input(registry_path: Path, policy_id: str, event_id: str, fact
             raise ValueError(f"{rule_id}: вид документа, страховщик или вид страхования не совпадает.")
         selected.append((rule_id, rules))
 
+    query = {"hail": "град", "wear": "износ", "theft": "угон"}[event_id]
     clauses = []
     for name, registered in selected:
         try:
-            document = _load(registry_path.parent, registered)
+            document = load_document(registry_path.parent, registered)
         except PdfInputError as error:
             if registered.kind == "policy":
                 raise
@@ -141,7 +131,20 @@ def prepare_agent_input(registry_path: Path, policy_id: str, event_id: str, fact
                 "status": "insufficient_evidence",
                 "message": f"Редакция правил {name} недоступна: {error}",
             }
-        clauses.extend(_matching_clauses(document, name, event_id, entry.overrides.get(name, ())))
+        current = list(_matching_clauses(
+            document, name, registered, event_id, entry.overrides.get(name, ())
+        ))
+        if current and index_dir is not None:
+            matches = semantic_search(
+                index_dir, f"{query} {facts}", registry_ids=[name], limit=20
+            )
+            ranks = {
+                (item["source"]["page"], item["text"]): rank
+                for rank, item in enumerate(matches)
+                if item["source"]["document_id"] == document.document_id
+            }
+            current.sort(key=lambda clause: ranks.get((clause["source"]["page"], clause["quote"]), 20))
+        clauses.extend(current)
     if not clauses:
         return {
             **result,

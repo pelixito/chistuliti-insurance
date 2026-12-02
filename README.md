@@ -38,14 +38,50 @@ python -m policy_analysis "https://example.org/policy.pdf" > policy-from-url.jso
 python -m policy_analysis.lookup "examples/pilot/kasko-rules-v1.pdf" "угон ключей"
 ```
 
-### Поиск условий для агента
+### База публичных правил и поиск по смыслу
+
+В [реестре публичных правил](examples/public-rules/README.md) есть по одному документу КАСКО, ОСАГО и ДМС. Для каждого документа зафиксирована редакция и ссылка на источник. ChromaDB хранит дословные фрагменты со страницами и номерами пунктов. Поиск использует локальные векторы страховых понятий и слов. Например, запрос «машину украли» находит фрагменты про угон. Для индекса и поиска ключ API не нужен.
 
 ```sh
-python -m policy_analysis.retrieve examples/pilot/registry.json kasko-policy theft "Автомобиль угнали. Ключи не переданы." > agent-input.json
+python -m pip install ".[search]"
+python -m policy_analysis.rule_index build examples/public-rules/registry.json .chroma/public
+python -m policy_analysis.rule_index search .chroma/public "машину украли" --insurance-type kasko
 ```
 
-Команда выдаёт `event_id`, `facts` и список `clauses` для обычного входа агента. В каждой записи `Clause` есть дословная цитата, источник, лимит и франшиза в рублях. У продолжения пункта сохраняется отдельная цитата в `supporting_quotes` со своей страницей. Внутри JSON парсера номер страницы называется `page_number`. В источнике для агента используется `page`, как в D7.
+### Подбор условий для К3
 
-Передавайте агенту результат со статусом `ready`. Статус `insufficient_evidence` сопровождается сообщением о недоступных правилах или об отсутствии условий по событию. Простой поиск `lookup` работает по словам запроса. Подбор `Clause` в пилоте использует правила для учебных формулировок про град, износ и угон.
+```sh
+python -m policy_analysis.rule_index build examples/pilot/registry.json .chroma/pilot
+python -m policy_analysis.retrieve examples/pilot/registry.json kasko-policy theft "Автомобиль угнали. Ключи не переданы." --index .chroma/pilot > agent-input.json
+```
 
-Формат и примеры документов описаны в [реестре пилота](examples/pilot/README.md). Для проверки на трёх видах страхования используйте текстовые PDF из [ветки с образцами](https://github.com/pelixito/chistuliti-insurance/tree/document-examples).
+Обычный вход `python -m agent_cli agent-input.json` принимает `event_id`, `facts` и `clauses`. Подборщик заполняет поля, которые читает К3.
+
+| Данные | Поле в `clauses[]` для К3 |
+| --- | --- |
+| Вид условия | `kind` (`coverage` или `exclusion`) |
+| Дословный текст | `quote` |
+| Страница исходного PDF | `source.page`, из `page_number` парсера |
+| Номер пункта | `source.clause_number`, `null` у ненумерованных условий |
+| Идентификатор PDF | `source.document_id` |
+| Суммы в рублях | `limit_rub`, `deductible_rub`, `null` при отсутствии суммы |
+| Остальные части условия | `supporting_quotes` с отдельным источником для каждой цитаты |
+
+Подборщик сначала передаёт условия полиса, затем условия явно перечисленных в нём редакций правил. Пункты, заменённые договором, задаются в реестре через `overrides`. Если применимая редакция недоступна или условия по событию не найдены, возвращается `insufficient_evidence`. Пилотный подбор `Clause` поддерживает град, износ и угон. Публичный индекс подходит для поиска и сравнения документов независимо от сценария вердикта. [Реестр учебного пилота](examples/pilot/README.md)
+
+### Запуск от PDF до вердикта
+
+Создайте рядом отдельную рабочую копию ветки К3. К2 и К3 используют разные версии `pypdf`. В папке К3 установите её зависимости в отдельное окружение и настройте `.env` по инструкции коллеги. [Ветка К3](https://github.com/pelixito/chistuliti-insurance/tree/feat/insurance-agent)
+
+```sh
+git fetch origin feat/insurance-agent
+git worktree add --detach ../insurance-agent FETCH_HEAD
+```
+
+Из рабочей копии К2 укажите путь к К3 и абсолютный путь к его Python. При необходимости команды `build` и `retrieve` можно запускать из одного и того же виртуального окружения К2. Параметр `--index` включает ранжирование по ChromaDB.
+
+```sh
+python -m policy_analysis.retrieve examples/pilot/registry.json kasko-policy theft "Автомобиль угнали. Оба комплекта ключей не переданы." --index .chroma/pilot --agent-dir ../insurance-agent --agent-python "C:/path/to/insurance-agent/.venv/Scripts/python.exe"
+```
+
+К3 формирует вердикт и выбирает основную цитату. К2 сверяет её с исходным `Clause` и добавляет `verdict.citations`. В пилоте с отказом по угону список показывает исключение на странице 12 правил, покрытие на странице 1 полиса и продолжение на странице 2. Каждая цитата имеет собственный источник.
