@@ -30,15 +30,17 @@ class Model:
         return SimpleNamespace(content=json.dumps(response, ensure_ascii=False))
 
 
-def fact_check(status):
-    return {"facts": [{"clause_index": 0, "fact": "Сумма ущерба выше франшизы.", "status": status},
-                      {"clause_index": 1, "fact": "Причина повреждения — град.", "status": "refuted"}], "reason": "Проверка суммы ущерба."}
+def fact_check(status, *, includes_exclusion=True):
+    facts = [{"clause_index": 0, "fact": "Сумма ущерба выше франшизы.", "status": status}]
+    if includes_exclusion:
+        facts.append({"clause_index": 1, "fact": "Причина повреждения — град.", "status": "refuted"})
+    return {"facts": facts, "reason": "Проверка суммы ущерба."}
 
 
 @pytest.mark.parametrize("quote_valid", [True, False])
 def test_pdf_cli_checks_evidence_before_returning_verdict(monkeypatch, capsys, quote_valid):
     pdf = EXAMPLE.with_name("demo-policy.pdf")
-    model = Model(DECISION, fact_check("confirmed"))
+    model = Model(DECISION, fact_check("confirmed", includes_exclusion=False))
     monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
     monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
     monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
@@ -90,7 +92,7 @@ def test_parsed_pdf_cli_keeps_page_for_unnumbered_text(monkeypatch, capsys, tmp_
     }
     path = tmp_path / "policy.json"
     path.write_text(json.dumps(policy), encoding="utf-8")
-    model = Model(DECISION, fact_check("confirmed"))
+    model = Model(DECISION, fact_check("confirmed", includes_exclusion=False))
     monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
     monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
     monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)

@@ -25,9 +25,9 @@ class FakeModel:
             raise self.response
         if "проверка фактов" in messages[0].content.lower():
             outcome = json.loads(self.response)["outcome"]
-            facts = [{"clause_index": i, "fact": "Проверено", "status": "confirmed"
+            facts = [{"clause_index": c["index"], "fact": "Проверено", "status": "confirmed"
                       if (c["kind"] == "exclusion") == (outcome == "denied") else "refuted"}
-                     for i, c in enumerate(json.loads(messages[1].content)["clauses"])]
+                     for c in json.loads(messages[1].content)["clauses"]]
             return SimpleNamespace(content=json.dumps({"facts": facts, "reason": "Проверено"}))
         return type("Response", (), {"content": self.response})()
 
