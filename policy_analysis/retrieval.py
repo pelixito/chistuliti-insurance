@@ -2,8 +2,10 @@
 
 import re
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 
+from .clause_references import _SENTENCE_BREAK
 from .models import ClauseFragment, Policy
 from .pdf_ingestion import PdfInputError
 from .registry import RegisteredDocument, load_document, load_registry
@@ -17,7 +19,7 @@ _EVENTS = {
 }
 _EXCLUSION = re.compile(
     r"\b(?:не\s+покрыва\w+|не\s+явля\w+\s+страхов\w+\s+случа\w+"
-    r"|исключ[её]н(?:о|а|ы)?|не\s+возмеща\w*)\b", re.IGNORECASE,
+    r"|(?:исключ[её]н(?:о|а|ы)?|исключа(?:ется|ются))|не\s+возмеща\w*)\b", re.IGNORECASE,
 )
 _COVERAGE = re.compile(
     r"\b(?:покрыва(?:ется|ются)|входит\s+в\s+покрытие|застрахован\w*\s+от"
@@ -60,31 +62,35 @@ def _matching_clauses(
         if not _EVENTS[event].search(group_text):
             continue
         other_events = any(rx.search(group_text) for key, rx in _EVENTS.items() if key != event)
-        for fragment in fragments:
-            if other_events and not _EVENTS[event].search(fragment.text):
-                continue
-            if _EXCLUSION.search(fragment.text):
-                kind = "exclusion"
-            elif _COVERAGE.search(fragment.text):
-                kind = "coverage"
-            else:
-                continue
+        for original in fragments:
+            text = original.text
+            sentences = _SENTENCE_BREAK.split(text) if other_events else [text]
+            for sentence in sentences:
+                if other_events and not _EVENTS[event].search(sentence):
+                    continue
+                fragment = original if sentence == text else replace(original, text=sentence)
+                if _EXCLUSION.search(fragment.text):
+                    kind = "exclusion"
+                elif _COVERAGE.search(fragment.text):
+                    kind = "coverage"
+                else:
+                    continue
 
-            # Суммы берутся из пункта. При нескольких разных значениях оставляем null.
-            money_text = fragment.text if other_events else group_text
-            amounts = {}
-            for key, pattern in _MONEY.items():
-                found = {int("".join(value.split())) for value in pattern.findall(money_text)}
-                amounts[key] = found.pop() if len(found) == 1 else None
+                # Суммы берутся из пункта. При нескольких разных значениях оставляем null.
+                money_text = fragment.text if other_events else group_text
+                amounts = {}
+                for key, pattern in _MONEY.items():
+                    found = {int("".join(value.split())) for value in pattern.findall(money_text)}
+                    amounts[key] = found.pop() if len(found) == 1 else None
 
-            yield {
-                "kind": kind,
-                **_quote(fragment, document, name, entry),
-                **amounts,
-                "supporting_quotes": [
-                    _quote(part, document, name, entry) for part in fragments if part is not fragment
-                ],
-            }
+                yield {
+                    "kind": kind,
+                    **_quote(fragment, document, name, entry),
+                    **amounts,
+                    "supporting_quotes": [
+                        _quote(part, document, name, entry) for part in fragments if part is not original
+                    ],
+                }
 
 
 def prepare_agent_input(
