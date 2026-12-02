@@ -16,7 +16,7 @@ NonBlankText = Annotated[str, StringConstraints(pattern=r"\S")]
 class SourceReference:
     document_id: DocumentId
     page_number: PageNumber
-    clause_number: ClauseNumber
+    clause_number: ClauseNumber | None
 
 
 @dataclass(config=_CONFIG, frozen=True)
@@ -29,6 +29,7 @@ class PolicyPage:
 class ClauseFragment:
     text: NonBlankText
     source: SourceReference
+    section_id: Annotated[int, Field(ge=1)] | None = None
 
 
 @dataclass(config=_CONFIG, frozen=True)
@@ -37,6 +38,7 @@ class Policy:
     source: NonBlankText
     pages: tuple[PolicyPage, ...]
     clause_fragments: tuple[ClauseFragment, ...] = ()
+    source_url: NonBlankText | None = None
 
 
 @dataclass(config=_CONFIG, frozen=True)

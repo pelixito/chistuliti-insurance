@@ -3,14 +3,13 @@
 import argparse
 import json
 from dataclasses import asdict
-from pathlib import Path
 
 from .pdf_ingestion import PdfInputError, read_policy_pdf
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Извлечь текст из PDF по страницам.")
-    parser.add_argument("pdf", type=Path, help="Путь к PDF полиса")
+    parser.add_argument("pdf", help="Путь к PDF или HTTP(S)-ссылка")
     args = parser.parse_args()
 
     try:

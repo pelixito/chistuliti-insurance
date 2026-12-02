@@ -59,7 +59,10 @@ class ReadPolicyPdfTests(unittest.TestCase):
         self.assertEqual(
             [page.text for page in policy.pages], ["Hail coverage", "", "Wear exclusion"]
         )
-        self.assertEqual(policy.clause_fragments, ())
+        self.assertEqual(
+            [(item.source.page_number, item.source.clause_number) for item in policy.clause_fragments],
+            [(1, None), (3, None)],
+        )
 
     def test_cli_links_numbered_fragments_to_their_pdf_pages(self) -> None:
         write_pdf(self.path, [
@@ -82,6 +85,7 @@ class ReadPolicyPdfTests(unittest.TestCase):
             sources.append((fragment["text"], source["page_number"], source["clause_number"]))
         self.assertEqual(documents, {policy["document_id"]})
         self.assertEqual(sources, [
+            ("Policy preamble", 1, None),
             ("1. Coverage", 1, "1"),
             ("1.1. Wind damage", 1, "1.1"),
             ("1.2. Hail damage", 1, "1.2"),
