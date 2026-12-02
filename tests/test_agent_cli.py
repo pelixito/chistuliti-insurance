@@ -1,5 +1,6 @@
 import json
 import sys
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,6 +32,75 @@ class Model:
 
 def fact_check(status):
     return {"facts": [{"fact": "Сумма ущерба выше франшизы.", "status": status}], "reason": "Проверка суммы ущерба."}
+
+
+@pytest.mark.parametrize("quote_valid", [True, False])
+def test_pdf_cli_checks_evidence_before_returning_verdict(monkeypatch, capsys, quote_valid):
+    pdf = EXAMPLE.with_name("demo-policy.pdf")
+    model = Model(DECISION, fact_check("confirmed"))
+    monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
+    monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
+    if not quote_valid:
+        monkeypatch.setattr(agent_cli, "verify_quote", lambda *args: False)
+    monkeypatch.setattr(sys, "argv", ["agent_cli", "--pdf", str(pdf), "hail", "Град. Ущерб выше франшизы."])
+
+    assert agent_cli.main() == (0 if quote_valid else 1)
+
+    output = capsys.readouterr()
+    result = json.loads(output.out)
+    assert output.err == ""
+    assert model.calls == 2
+    if quote_valid:
+        assert result["status"] == "decided"
+        assert result["verdict"]["outcome"] == "payout"
+        assert result["verdict"]["source"] == {
+            "page": 1,
+            "clause_number": "2.1",
+            "document_id": sha256(pdf.read_bytes()).hexdigest(),
+            "source_file": pdf.name,
+        }
+    else:
+        assert result["status"] == "error"
+        assert result["verdict"] is None
+        assert "Цитата не найдена" in result["message"]
+
+
+def test_pdf_without_recognized_conditions_for_event_skips_model():
+    model = Model()
+    result = agent_cli.run_pdf(EXAMPLE.with_name("demo-policy.pdf"), "theft", "Автомобиль угнан.", model)
+
+    assert result["status"] == "insufficient_evidence"
+    assert result["verdict"] is None
+    assert "не найдено распознаваемых условий" in result["message"]
+    assert model.calls == 0
+
+
+@pytest.mark.parametrize("number", [None, "2.1"])
+def test_parsed_pdf_cli_keeps_page_for_unnumbered_text(monkeypatch, capsys, tmp_path, number):
+    quote = "Покрывается ущерб от града. Лимит выплаты — 100 000 ₽."
+    document_id = "a" * 64
+    source = {"document_id": document_id, "page_number": 2, "clause_number": number}
+    policy = {
+        "document_id": document_id,
+        "source": "demo.pdf",
+        "pages": [{"page_number": 1, "text": ""}, {"page_number": 2, "text": quote}],
+        "clause_fragments": [{"text": quote, "source": source}] if number else [],
+    }
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(policy), encoding="utf-8")
+    model = Model(DECISION, fact_check("confirmed"))
+    monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
+    monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
+    monkeypatch.setattr(sys, "argv", ["agent_cli", "--parsed-pdf", str(path), "hail", "Автомобиль повреждён градом."])
+
+    assert agent_cli.main() == 0
+
+    verdict = json.loads(capsys.readouterr().out)["verdict"]
+    assert verdict["quote"] == quote
+    assert verdict["limit_rub"] == 100000
+    assert verdict["source"] == {"document_id": document_id, "source_file": "demo.pdf", "page": 2, "clause_number": number}
 
 
 def test_combined_cli_uses_existing_json_and_copies_sources(monkeypatch, capsys):

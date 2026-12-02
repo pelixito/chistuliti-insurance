@@ -4,8 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from pypdf import PdfReader
-from policy_analysis import analyze
+from policy_analysis import analyze, read_policy_pages
 
 
 def main(argv=None):
@@ -18,10 +17,7 @@ def main(argv=None):
         return 2
     path = Path(args[0])
     try:
-        reader = PdfReader(str(path))
-        pages = [{"page": i, "text": page.extract_text() or ""} for i, page in enumerate(reader.pages, 1)]
-        if not any(page["text"].strip() for page in pages):
-            raise ValueError("В PDF не найден извлекаемый текст")
+        pages = read_policy_pages(str(path))
     except Exception as exc:
         print(f"Не удалось прочитать PDF: {exc}", file=sys.stderr)
         return 1
