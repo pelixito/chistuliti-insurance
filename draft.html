@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#e1f4ec">
+  <title>Проверка черновика · Страховой разбор</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="home.css">
+  <link rel="stylesheet" href="draft.css">
+  <script src="draft.js" defer></script>
+</head>
+<body class="home">
+  <div class="home-shell">
+    <header class="masthead">
+      <a class="brand" href="index.html">Страховой разбор</a>
+      <a class="home-button quiet" href="workspace.html">Мои полисы</a>
+    </header>
+
+    <main>
+      <section class="draft-heading" aria-labelledby="draft-title">
+        <h1 id="draft-title">Помощник по черновику</h1>
+        <p>Составьте документ по шаблону или вставьте свой текст. Проверка отметит пропущенные пункты, незаполненные поля и расплывчатые формулировки.</p>
+      </section>
+      <div class="draft-grid">
+        <form class="draft-panel" id="draft-form">
+          <div class="draft-panel-heading">
+            <label for="draft-text">Текст черновика</label>
+            <div class="draft-actions">
+              <button class="home-button quiet" id="draft-template" type="button">Шаблон</button>
+              <button class="home-button quiet" id="draft-example" type="button">Пример</button>
+            </div>
+          </div>
+          <textarea id="draft-text" required aria-describedby="draft-hint" placeholder="Вставьте условия страхования или начните с шаблона…"></textarea>
+          <p class="draft-hint" id="draft-hint">Проверка по чек-листу выполняется в браузере.</p>
+          <button class="home-button solid" type="submit">Проверить черновик</button>
+        </form>
+
+        <section class="draft-panel" aria-labelledby="review-title">
+          <h2 id="review-title">Что уточнить</h2>
+          <p class="review-status" id="review-status" role="status">Здесь появятся замечания и варианты формулировок.</p>
+          <ul class="review-list" id="review-list"></ul>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

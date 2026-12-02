@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#e1f4ec">
+  <meta name="description" content="Чат для разбора страховых полисов">
+  <title>Мои полисы · Страховой разбор</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js?v=3" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 22s7-3.2 7-10V5l-7-3-7 3v7c0 6.8 7 10 7 10Z"/><path d="m9 11.5 2 2 4-4"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+    <symbol id="edit" viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M10 14l.6-3.6L17 4a2.1 2.1 0 0 1 3 3l-6.4 6.4L10 14Z"/></symbol>
+    <symbol id="car" viewBox="0 0 24 24"><path d="m5 11 1.6-4.7A2 2 0 0 1 8.5 5h7a2 2 0 0 1 1.9 1.3L19 11m-14 0h14a2 2 0 0 1 2 2v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a2 2 0 0 1 2-2Zm1 6v2m12-2v2M7 14h1m8 0h1"/></symbol>
+    <symbol id="heart" viewBox="0 0 24 24"><path d="M20.7 5.8a5 5 0 0 0-7.1 0L12 7.4l-1.6-1.6a5 5 0 0 0-7.1 7.1L12 21l8.7-8.1a5 5 0 0 0 0-7.1Z"/><path d="M5 12h4l1.5-3 2.5 6 1.5-3H19"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M8 13h8m-8 4h5"/></symbol>
+    <symbol id="sparkle" viewBox="0 0 24 24"><path d="M10 3c1 5 2 6 7 7-5 1-6 2-7 7-1-5-2-6-7-7 5-1 6-2 7-7Zm8 12v6m-3-3h6M19 3v4m-2-2h4"/></symbol>
+    <symbol id="warning" viewBox="0 0 24 24"><path d="M10.3 4.5a2 2 0 0 1 3.4 0l7.4 12.8a2 2 0 0 1-1.7 3H4.6a2 2 0 0 1-1.7-3Zm1.7 5v4m0 3.5h.01"/></symbol>
+    <symbol id="question-icon" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 0 1-8.4 8 9 9 0 0 1-3.2-.7L4 20l1.2-4A8 8 0 1 1 20 11.5Z"/><path d="M10 9a2 2 0 1 1 3.1 1.7c-.7.4-1.1.8-1.1 1.8m0 3h.01"/></symbol>
+    <symbol id="send-icon" viewBox="0 0 24 24"><path d="m21 3-6.2 18-3.6-8.2L3 9.2 21 3Zm0 0-9.8 9.8"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+  </svg>
+
+  <div class="layout" id="layout">
+    <button class="scrim" id="scrim" type="button" aria-label="Закрыть боковую панель" hidden></button>
+    <header class="masthead">
+      <a class="brand" href="index.html" aria-label="Страховой разбор — на главную">
+        <span class="brand-mark" aria-hidden="true"><svg><use href="#shield"/></svg></span>
+        <span>Страховой разбор</span>
+      </a>
+      <div class="masthead-actions">
+        <button class="icon-button open-sidebar" id="open-sidebar" type="button" aria-label="Открыть боковую панель" aria-controls="sidebar"><svg><use href="#panel"/></svg></button>
+        <button class="new-chat" id="new-chat" type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#edit"/></svg><span>Новый чат</span></button>
+        <button class="account" id="account" type="button" aria-haspopup="dialog">
+          <span class="avatar" id="avatar" aria-hidden="true">Г</span>
+          <strong id="account-name">Гость</strong>
+        </button>
+      </div>
+    </header>
+    <aside class="sidebar" id="sidebar" aria-label="Боковая панель">
+      <nav class="policy-nav" aria-label="Папки и чаты">
+        <div class="sidebar-heading">
+          <h2>Папки</h2>
+          <button class="icon-button side-toggle" id="close-sidebar" type="button" aria-label="Свернуть боковую панель"><svg><use href="#panel"/></svg></button>
+        </div>
+        <button class="add-folder" id="add-folder" type="button" aria-haspopup="dialog">+ Новая папка</button>
+        <div id="folders"></div>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <span id="chat-title">Новый чат</span>
+          <button class="icon-button" id="rename-chat" type="button" aria-label="Переименовать чат" title="Переименовать чат" aria-haspopup="dialog" hidden><svg><use href="#edit"/></svg></button>
+        </div>
+        <button class="active-document" id="active-document" type="button" hidden><svg><use href="#file"/></svg><span id="active-name"></span></button>
+      </header>
+
+      <div class="chat-scroll" id="chat-scroll">
+        <section class="welcome content-width" id="welcome" aria-labelledby="welcome-title">
+          <h1 id="welcome-title">Страховой полис<br><em>простыми словами</em></h1>
+          <p class="welcome-copy">Откройте свой полис КАСКО, ОСАГО или ДМС<br class="wide-break"> или попробуйте учебный чат.</p>
+          <div class="start-cards">
+            <button class="start-card" id="choose-file" type="button" aria-describedby="upload-hint">
+              <img class="card-art" src="assets/policy.jpg" width="900" height="600" alt="" draggable="false">
+              <span class="card-title">Загрузить свой полис</span>
+              <span class="card-caption" id="upload-hint">Выберите или перетащите PDF до 25 МБ</span>
+            </button>
+            <button class="start-card" id="try-demo" type="button" aria-describedby="demo-hint">
+              <img class="card-art" src="assets/demo-chat.jpg" width="900" height="600" alt="" draggable="false">
+              <span class="card-title">Попробовать чат</span>
+              <span class="card-caption" id="demo-hint">Учебный пример полиса КАСКО</span>
+            </button>
+          </div>
+          <p class="file-error" id="file-error" role="alert" hidden></p>
+          <a class="draft-entry" href="draft.html">Составить или проверить черновик</a>
+        </section>
+
+        <section class="conversation content-width" id="conversation" aria-label="Переписка" hidden>
+          <div class="messages" id="messages" role="log" aria-label="Сообщения"></div>
+        </section>
+      </div>
+
+      <footer class="chat-footer">
+        <div class="content-width">
+          <div class="suggestions" id="suggestions" aria-label="Примеры вопросов" hidden>
+            <button type="button" data-question="Что покрывает полис?"><svg><use href="#sparkle"/></svg>Что покрывает полис?</button>
+            <button type="button" data-question="Какие есть исключения?"><svg><use href="#warning"/></svg>Какие есть исключения?</button>
+            <button type="button" data-question="Что если я попаду в ДТП?"><svg><use href="#question-icon"/></svg>Что если я попаду в ДТП?</button>
+          </div>
+          <form class="composer" id="composer" hidden>
+            <textarea id="question" rows="1" placeholder="Задайте вопрос о полисе…" aria-label="Вопрос о полисе" required></textarea>
+            <button class="send-button" id="send" type="submit" aria-label="Отправить вопрос"><svg><use href="#send-icon"/></svg></button>
+          </form>
+          <p class="privacy"><svg><use href="#lock"/></svg>Файлы остаются в браузере</p>
+          <p class="storage-notice" id="storage-notice" role="status" hidden></p>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <input type="file" id="file-input" accept=".pdf,application/pdf" hidden>
+
+  <dialog id="category-dialog" aria-labelledby="category-title">
+    <form id="category-form">
+      <div class="dialog-heading"><h2 id="category-title">Добавить полис</h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
+      <p class="pending-file" id="pending-file"></p>
+      <div id="policy-folder-field">
+        <label for="policy-category">Папка</label>
+        <select id="policy-category" name="category"></select>
+      </div>
+      <button class="primary dialog-submit" id="save-file" type="submit">Добавить в чат</button>
+    </form>
+  </dialog>
+
+  <dialog id="name-dialog" aria-labelledby="name-title">
+    <form id="name-form">
+      <div class="dialog-heading"><h2 id="name-title"></h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
+      <label for="item-name">Название</label>
+      <input id="item-name" maxlength="70" required autofocus>
+      <div class="name-folder-field" id="chat-folder-field" hidden>
+        <label for="chat-folder">Папка</label>
+        <select id="chat-folder"></select>
+      </div>
+      <button class="primary dialog-submit" id="save-name" type="submit">Сохранить</button>
+    </form>
+  </dialog>
+
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <form id="account-form">
+      <div class="dialog-heading"><h2 id="account-title">Личный кабинет</h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
+      <label for="profile-name">Имя в прототипе</label>
+      <input id="profile-name" maxlength="45" autocomplete="name" placeholder="Гость">
+      <button class="primary dialog-submit" type="submit">Сохранить</button>
+    </form>
+  </dialog>
+
+  <dialog id="document-dialog" class="document-dialog" aria-labelledby="document-title">
+    <div class="dialog-heading"><h2 id="document-title"></h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
+    <div id="document-preview"></div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#e1f4ec">
+  <meta name="description" content="Разбирайтесь в условиях полиса и проверяйте страховые черновики на пропущенные пункты и расплывчатые формулировки.">
+  <title>Страховой разбор — о сервисе</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="home.css">
+  <script src="home.js" defer></script>
+</head>
+<body class="home">
+  <div class="home-shell">
+    <header class="masthead">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 22s7-3.2 7-10V5l-7-3-7 3v7c0 6.8 7 10 7 10Z"/><path d="m9 11.5 2 2 4-4"/></svg></span>
+        <span>Страховой разбор</span>
+      </div>
+      <div class="masthead-actions">
+        <button class="home-button quiet" type="button" data-account="login" aria-haspopup="dialog">Войти</button>
+        <button class="home-button solid" type="button" data-account="register" aria-haspopup="dialog">Регистрация</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="intro" aria-labelledby="intro-title">
+        <div class="intro-copy">
+          <h1 id="intro-title">Читайте и пишите <span>страховые документы</span></h1>
+          <p>Разберитесь в покрытии и исключениях на учебном примере. Проверьте свой черновик, чтобы увидеть, какие условия пропущены, а какие стоит уточнить.</p>
+          <div class="intro-actions">
+            <a class="home-button solid" href="workspace.html">Открыть мои полисы</a>
+            <a class="text-link" href="draft.html">Проверить черновик</a>
+          </div>
+        </div>
+        <img class="intro-art" src="assets/policy.jpg" width="900" height="600" alt="">
+      </section>
+
+      <section class="example" id="example" aria-labelledby="example-title">
+        <div class="example-copy">
+          <h2 id="example-title">Как работает разбор</h2>
+          <p>В учебном чате можно спросить о конкретной ситуации. Например, узнать, покроет ли КАСКО ремонт после града.</p>
+          <a class="text-link" href="workspace.html#demo">Попробовать учебный чат</a>
+        </div>
+        <div class="chat-example" role="group" aria-label="Пример диалога по учебному полису КАСКО">
+          <p class="sample-question">Град помял крышу. Это покрывает КАСКО?</p>
+          <p class="sample-answer">Да, в учебном полисе ущерб от града входит в покрытие. Из суммы возмещения вычтут франшизу 15 000 ₽.</p>
+        </div>
+      </section>
+
+      <section class="example" aria-labelledby="draft-example-title">
+        <div class="example-copy">
+          <h2 id="draft-example-title">Помощник по составлению документов</h2>
+          <p>Начните с шаблона или вставьте свой текст. Помощник проверит покрытие, исключения, сроки и порядок обращения. Для пропущенных условий он подскажет, что дописать.</p>
+          <a class="home-button quiet" href="draft.html">Открыть редактор черновика</a>
+        </div>
+        <div class="chat-example" role="group" aria-label="Пример замечания к черновику">
+          <p class="sample-question">Об угоне необходимо сообщить как можно скорее.</p>
+          <p class="sample-answer">Уточните, за сколько часов или дней нужно сообщить об угоне и с какого момента отсчитывается срок.</p>
+        </div>
+      </section>
+
+      <section class="library-info" aria-labelledby="library-title">
+        <h2 id="library-title">Где хранятся полисы</h2>
+        <p>Добавьте PDF до 25 МБ и выберите вид страхования. Документ сохранится в вашем браузере. При следующем посещении его можно открыть в разделе «Мои полисы».</p>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="auth-notice" aria-labelledby="notice-title" aria-describedby="notice-description">
+    <form method="dialog">
+      <h2 id="notice-title"></h2>
+      <p id="notice-description"></p>
+      <button class="home-button solid" type="submit" autofocus>Понятно</button>
+    </form>
+  </dialog>
+</body>
+</html>
