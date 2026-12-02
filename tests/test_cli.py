@@ -16,7 +16,11 @@ def run(path, event="hail"):
 
 
 def make_pdf(path, lines, blank_first=False):
-    fonts = [Path("C:/Windows/Fonts/arial.ttf"), Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")]
+    fonts = [
+        Path("C:/Windows/Fonts/arial.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+    ]
     font = next((p for p in fonts if p.exists()), None)
     if font is None:
         pytest.skip("Для создания тестового PDF нужен Arial или DejaVu Sans")
