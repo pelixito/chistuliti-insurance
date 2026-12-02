@@ -2,6 +2,8 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+import pytest
+
 from policy_cli import main as run_policy_cli
 from quote_verification import verify_quote
 from verdict_agent import run_agent
@@ -34,6 +36,43 @@ def test_payout_copies_evidence():
     assert result["verdict"]["quote"] == CLAUSES[0]["quote"]
     assert result["verdict"]["source"] == CLAUSES[0]["source"]
     assert result["verdict"]["limit_rub"] == 100000
+
+
+def test_checked_facts_bypass_model_fact_check():
+    required = [{"fact": "Град повредил автомобиль", "status": "confirmed"}]
+
+    class VerdictOnlyModel:
+        calls = 0
+
+        def invoke(self, messages):
+            self.calls += 1
+            assert self.calls == 1
+            assert json.loads(messages[1].content)["required_facts"] == required
+            return type("Response", (), {"content": response("decided", "payout", 0)})()
+
+    model = VerdictOnlyModel()
+    result = run_agent("hail", "Град.", CLAUSES, model, required_facts=required)
+    assert result["status"] == "decided"
+    assert model.calls == 1
+
+
+def test_required_unknown_fact_prevents_any_model_call():
+    model = FakeModel(AssertionError())
+    required = [{"fact": "Ущерб выше франшизы", "status": "unknown"}]
+    result = run_agent("hail", "Размер ущерба неизвестен.", CLAUSES, model, required_facts=required)
+    assert result == {
+        "status": "insufficient_evidence",
+        "verdict": None,
+        "message": "Неизвестны необходимые факты: Ущерб выше франшизы",
+    }
+
+
+@pytest.mark.parametrize("required", [[], [{"fact": "Град", "status": "maybe"}], [
+    {"fact": "Град", "status": "confirmed"}, {"fact": " град ", "status": "refuted"},
+]])
+def test_invalid_required_facts_are_rejected(required):
+    with pytest.raises(ValueError):
+        run_agent("hail", "Град.", CLAUSES, FakeModel(AssertionError()), required_facts=required)
 
 
 def test_agent_payout_cites_original_pdf_page(capsys):

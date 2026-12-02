@@ -10,6 +10,7 @@ from langgraph.graph import END, START, StateGraph
 class AgentState(TypedDict, total=False):
     event_id: str
     facts: str
+    required_facts: list[dict[str, str]]
     clauses: list[dict[str, Any]]
     raw: str
     result: dict[str, Any]
@@ -39,8 +40,15 @@ def build_agent(model):
     def ask_model(state):
         data = {"event_id": state["event_id"], "facts": state["facts"],
                 "clauses": [{**clause, "index": i} for i, clause in enumerate(state["clauses"])]}
+        instructions = INSTRUCTIONS
+        if "required_facts" in state:
+            data["required_facts"] = state["required_facts"]
+            instructions += (
+                "\nВ required_facts статусы уже проверены: confirmed подтверждает утверждение fact, "
+                "refuted его опровергает. Используй эти статусы при выборе применимого пункта."
+            )
         try:
-            answer = model.invoke([SystemMessage(content=INSTRUCTIONS), HumanMessage(content=json.dumps(data, ensure_ascii=False))])
+            answer = model.invoke([SystemMessage(content=instructions), HumanMessage(content=json.dumps(data, ensure_ascii=False))])
             return {"raw": answer.content}
         except Exception:
             return {"result": {"status": "error", "verdict": None, "message": "Ошибка запроса вердикта к модели. Проверьте доступ и настройки GigaChat."}}
@@ -80,7 +88,7 @@ def build_agent(model):
             return {"result": {"status": "error", "verdict": None, "message": "Проверка ответа вердикта: некорректные поля или ссылка на условие."}}
 
     def check_facts(state):
-        if state["result"]["status"] != "decided":
+        if state["result"]["status"] != "decided" or "required_facts" in state:
             return {}
         data = {"event_id": state["event_id"], "facts": state["facts"], "clauses": state["clauses"]}
         try:
@@ -125,8 +133,25 @@ def build_agent(model):
     return graph.compile()
 
 
-def run_agent(event_id, facts, clauses, model):
+def run_agent(event_id, facts, clauses, model, *, required_facts=None):
     """Запустить агента по известным фактам и условиям без чтения PDF."""
     if not isinstance(event_id, str) or not event_id.strip() or not isinstance(facts, str) or not isinstance(clauses, list):
         raise ValueError("Нужны event_id, строка фактов и список условий")
-    return build_agent(model).invoke({"event_id": event_id, "facts": facts, "clauses": clauses})["result"]
+    state = {"event_id": event_id, "facts": facts, "clauses": clauses}
+    if required_facts is not None:
+        if not isinstance(required_facts, list) or not required_facts:
+            raise ValueError("Нужен полный непустой список существенных фактов")
+        for item in required_facts:
+            if (not isinstance(item, dict)
+                    or not isinstance(item.get("fact"), str) or not item["fact"].strip()
+                    or item.get("status") not in ("confirmed", "refuted", "unknown")):
+                raise ValueError("Нужны существенные факты с корректным статусом")
+        names = [item["fact"].strip().casefold() for item in required_facts]
+        if len(set(names)) != len(names):
+            raise ValueError("Существенные факты должны быть уникальны")
+        missing = [item["fact"] for item in required_facts if item["status"] == "unknown"]
+        if missing:
+            return {"status": "insufficient_evidence", "verdict": None,
+                    "message": "Неизвестны необходимые факты: " + "; ".join(missing)}
+        state["required_facts"] = [{"fact": item["fact"], "status": item["status"]} for item in required_facts]
+    return build_agent(model).invoke(state)["result"]

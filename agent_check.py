@@ -58,7 +58,8 @@ def main():
         model = GigaChat(credentials=credentials, scope=os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"), ca_bundle_file=str(ca_path), base_url="https://gigachat.devices.sberbank.ru/api/v1", model="GigaChat", temperature=0)
         all_ok = True
         for case in cases:
-            result = run_agent(case["event_id"], case["facts"], case["clauses"], model)
+            result = run_agent(case["event_id"], case["facts"], case["clauses"], model,
+                               required_facts=case.get("required_facts"))
             problems = compare_result(case, result)
             all_ok = all_ok and not problems
             print(json.dumps({"case": case["name"], "expected": case["expected"], "match": not problems, "differences": problems, "result": result}, ensure_ascii=False), flush=True)
