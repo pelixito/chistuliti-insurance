@@ -112,12 +112,14 @@ def test_cli_checks_gold_without_a_schema_or_run(tmp_path):
 
 
 def test_ablation_requires_formula_and_handles_zero_baseline():
-    baseline = {"gap_recall": 0}
-    audited = {"gap_recall": 0.30}
+    configuration = {"rules_version": "test"}
+    baseline = {"gap_recall": 0, "configuration": configuration}
+    audited = {"gap_recall": 0.30, "configuration": configuration}
     assert compare_modes(baseline, audited, None)["uplift_target"]["status"] == "unchecked"
     assert compare_modes(baseline, audited, "relative")["relative_uplift"] is None
     assert compare_modes(baseline, audited, "percentage_points")["uplift_target"]["status"] == "passed"
-    result = compare_modes({"gap_recall": 0.5}, {"gap_recall": 0.65}, "relative")
+    result = compare_modes({**baseline, "gap_recall": 0.5},
+                           {**audited, "gap_recall": 0.65}, "relative")
     assert result["relative_uplift"] == pytest.approx(0.30)
     assert result["uplift_target"]["status"] == "passed"
 
@@ -126,7 +128,7 @@ def test_missing_run_response_cannot_inflate_auditor_uplift():
     gold = {"version": "test", "cases": [
         {"id": "test", "decision": "paid", "exclusions": [], "gaps": ["G"]}
     ]}
-    run = {"gold_version": "test", "configuration": {}, "cases": []}
+    run = {"gold_version": "test", "configuration": {"rules_version": "test"}, "cases": []}
     validator = jsonschema.Draft202012Validator(SCHEMA)
     baseline = evaluate(gold, run, validator, {}, str, acceptance=False)
     audited = evaluate(gold, {**run, "cases": [
@@ -152,6 +154,18 @@ def test_different_run_configurations_prevent_uplift_scoring():
     assert report["percentage_points"] is None
     assert report["uplift_target"] == {
         "status": "unchecked", "reason": "baseline and audited configurations differ",
+    }
+
+
+@pytest.mark.parametrize("configuration", [{}, None, "invalid"])
+def test_missing_run_configuration_prevents_uplift_scoring(configuration):
+    baseline = {"gap_recall": 0.4, "configuration": configuration}
+    audited = {"gap_recall": 0.8, "configuration": configuration}
+    report = compare_modes(baseline, audited, "relative")
+    assert report["same_configuration"] is None
+    assert report["relative_uplift"] is None
+    assert report["uplift_target"] == {
+        "status": "unchecked", "reason": "baseline and audited configurations are required",
     }
 
 

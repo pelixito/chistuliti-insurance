@@ -187,7 +187,7 @@ def evaluate(gold, run, validator, documents, normalize, *, acceptance=True):
     precision = ratio(tp, tp + fp)
     agreement = matches / len(expected_cases)
     return {
-        "configuration": run["configuration"],
+        "configuration": run.get("configuration"),
         "tp": tp, "fp": fp, "fn": fn,
         "precision": precision, "recall": ratio(tp, tp + fn),
         "matched": matches, "mismatched": len(expected_cases) - matches,
@@ -209,13 +209,20 @@ def evaluate(gold, run, validator, documents, normalize, *, acceptance=True):
 def compare_modes(baseline, audited, formula, *, acceptance=True):
     before = baseline["gap_recall"]
     after = audited["gap_recall"]
-    same_configuration = baseline.get("configuration") == audited.get("configuration")
+    baseline_configuration = baseline.get("configuration")
+    audited_configuration = audited.get("configuration")
+    same_configuration = None
+    if all(isinstance(config, dict) and config
+           for config in (baseline_configuration, audited_configuration)):
+        same_configuration = baseline_configuration == audited_configuration
     difference = None
     if same_configuration and before is not None and after is not None:
         difference = after - before
     relative = None if difference is None else ratio(difference, before)
     uplift = {"relative": relative, "percentage_points": difference}.get(formula)
-    if not same_configuration:
+    if same_configuration is None:
+        reason = "baseline and audited configurations are required"
+    elif not same_configuration:
         reason = "baseline and audited configurations differ"
     elif not acceptance:
         reason = "pilot run"
