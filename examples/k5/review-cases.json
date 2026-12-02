@@ -4,27 +4,47 @@
   "sources": {
     "demo": {
       "commit": "203287e",
-      "path": "examples/demo-policy.pdf"
+      "path": "examples/demo-policy.pdf",
+      "insurer": "Учебный полис",
+      "kind": "policy",
+      "edition": "Демо"
     },
     "keys": {
       "commit": "203287e",
-      "path": "examples/pilot/kasko-policy.pdf"
+      "path": "examples/pilot/kasko-policy.pdf",
+      "insurer": "Учебная страховая",
+      "kind": "policy",
+      "edition": "Учебный полис № 1",
+      "rules": ["keys-rules"]
     },
     "keys-rules": {
       "commit": "203287e",
-      "path": "examples/pilot/kasko-rules-v1.pdf"
+      "path": "examples/pilot/kasko-rules-v1.pdf",
+      "insurer": "Учебная страховая",
+      "kind": "rules",
+      "edition": "1"
     },
     "missing-rules": {
       "commit": "203287e",
-      "path": "examples/pilot/kasko-no-rules.pdf"
+      "path": "examples/pilot/kasko-no-rules.pdf",
+      "insurer": "Учебная страховая",
+      "kind": "policy",
+      "edition": "Учебный полис № 2",
+      "rules": ["keys-rules-v2"]
     },
     "filled-kasko": {
       "commit": "4a3384e",
-      "path": "kasko/filled/kasko.pdf"
+      "path": "kasko/filled/kasko.pdf",
+      "insurer": "Пример Авто Страхование",
+      "kind": "policy",
+      "edition": "Учебный образец"
     },
     "filled-rgs": {
       "commit": "4a3384e",
-      "path": "kasko/filled/kasko-rosgosstrakh.pdf"
+      "path": "kasko/filled/kasko-rosgosstrakh.pdf",
+      "insurer": "Росгосстрах",
+      "kind": "policy",
+      "edition": "Учебный образец «Простые правила»"
     }
   },
   "cases": [
