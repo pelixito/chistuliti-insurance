@@ -1,6 +1,6 @@
 # Газпром Страхование — тарифы ДМС от 01.04.2022
 
-4 стр. · [Скачать исходный PDF](https://github.com/pelixito/chistuliti-insurance/raw/refs/heads/document-examples/dms/gazprom-insurance-dms-tariffs-2022-04-01.pdf) · [Все документы ДМС](./README.md)
+4 стр. · [Скачать исходный PDF](../gazprom-insurance-dms-tariffs-2022-04-01.pdf) · [Все документы ДМС](./README.md)
 
 ## Страницы 01-04
 

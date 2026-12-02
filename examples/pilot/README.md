@@ -21,8 +21,8 @@
 
 | Документ | Страниц | Фрагментов | Запрос |
 | --- | ---: | ---: | --- |
-| [Договор ДМС РЕСО](https://github.com/pelixito/chistuliti-insurance/blob/document-examples/dms/filled/dms-reso.pdf) | 2 | 12 | «медицинская помощь», первая страница |
-| [Заполненный ОСАГО](https://github.com/pelixito/chistuliti-insurance/blob/document-examples/osago/filled/osago.pdf) | 2 | 12 | «срок страхования», первая страница |
-| [Правила КАСКО Ингосстраха](https://github.com/pelixito/chistuliti-insurance/blob/document-examples/kasko/ingosstrakh-vehicle-rules-2025-05-13.pdf) | 101 | 848 | «угон хищение», первый результат на странице 26 |
+| [Договор ДМС РЕСО](../../dms/filled/dms-reso.pdf) | 2 | 12 | «медицинская помощь», первая страница |
+| [Заполненный ОСАГО](../../osago/filled/osago.pdf) | 2 | 12 | «срок страхования», первая страница |
+| [Правила КАСКО Ингосстраха](../../kasko/ingosstrakh-vehicle-rules-2025-05-13.pdf) | 101 | 848 | «угон хищение», первый результат на странице 26 |
 
 Образцы использовались в качестве отдельных входов для проверки парсера. Во всех трёх результатах автоматически сверено дословное присутствие каждого фрагмента в тексте его страницы.

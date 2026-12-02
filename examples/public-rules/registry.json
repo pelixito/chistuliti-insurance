@@ -1,6 +1,6 @@
 {
   "kasko-ingosstrakh-2025-05-13": {
-    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/4a3384ee8c02312eadf5f5071ea523325ccc0bb6/kasko/ingosstrakh-vehicle-rules-2025-05-13.pdf",
+    "source": "../../kasko/ingosstrakh-vehicle-rules-2025-05-13.pdf",
     "source_url": "https://ingos.ru/docs/prav_strakh_ts-13-05-2025.pdf",
     "insurer": "Ингосстрах",
     "insurance_type": "kasko",
@@ -8,7 +8,7 @@
     "edition": "2025-05-13"
   },
   "osago-cbr-837-p-2024-04-01": {
-    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/4a3384ee8c02312eadf5f5071ea523325ccc0bb6/osago/cbr-837-p-2024-04-01.pdf",
+    "source": "../../osago/cbr-837-p-2024-04-01.pdf",
     "source_url": "https://www.cbr.ru/Queries/XsltBlock/File/131643/-1/2506#page=17",
     "insurer": "Банк России",
     "insurance_type": "osago",
@@ -16,7 +16,7 @@
     "edition": "2024-04-01"
   },
   "dms-sogaz-life-2019-11-01": {
-    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/4a3384ee8c02312eadf5f5071ea523325ccc0bb6/dms/sogaz-life-dms-rules.pdf",
+    "source": "../../dms/sogaz-life-dms-rules.pdf",
     "source_url": "https://sogaz-life.ru/upload/x36/2481b190c1ef287d4a007159.pdf",
     "insurer": "СОГАЗ-ЖИЗНЬ",
     "insurance_type": "dms",

@@ -72,4 +72,3 @@
 - PDF-файл: [kasko.pdf](./kasko.pdf)
 - Текстовый файл: [kasko.txt](./kasko.txt)
 - Изображение бланка: [страница](./kasko.jpg)
-
