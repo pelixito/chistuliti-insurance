@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 import agent_cli
+from policy_analysis.citations import attach_citations
+from policy_analysis.retrieval import prepare_agent_input
 
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "agent-hail.json"
@@ -35,6 +37,30 @@ def fact_check(status, *, includes_exclusion=True):
     if includes_exclusion:
         facts.append({"clause_index": 1, "fact": "Причина повреждения — град.", "status": "refuted"})
     return {"facts": facts, "reason": "Проверка суммы ущерба."}
+
+
+def test_agent_cli_accepts_conditions_from_pdf_registry(monkeypatch, capsys, tmp_path):
+    registry = EXAMPLE.parent / "pilot" / "registry.json"
+    incoming = prepare_agent_input(registry, "kasko-policy", "theft", "Машину угнали. Ключи не переданы.")
+    path = tmp_path / "agent-input.json"
+    path.write_text(json.dumps(incoming, ensure_ascii=False), encoding="utf-8")
+    model = Model(
+        {"status": "decided", "outcome": "denied", "clause_index": 1, "reason": "Ключи не переданы."},
+        {"facts": [
+            {"clause_index": 0, "fact": "Полис включает угон.", "status": "confirmed"},
+            {"clause_index": 1, "fact": "Сработало исключение по ключам.", "status": "confirmed"},
+        ], "reason": "Проверены покрытие и исключение."},
+    )
+    monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
+    monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
+    monkeypatch.setattr(sys, "argv", ["agent_cli", str(path)])
+
+    assert agent_cli.main() == 0
+
+    result = attach_citations(incoming, json.loads(capsys.readouterr().out))
+    assert result["verdict"]["outcome"] == "denied"
+    assert [citation["source"]["page"] for citation in result["verdict"]["citations"]] == [12, 1, 2]
 
 
 @pytest.mark.parametrize("quote_valid", [True, False])
