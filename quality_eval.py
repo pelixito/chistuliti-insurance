@@ -306,13 +306,17 @@ def main():
         normalize = str if args.quote_whitespace == "exact" else lambda text: " ".join(text.split())
         acceptance = not args.pilot
         gold = inputs["gold"]
-        if args.check_gold:
-            report = check_gold(gold, documents, source_hashes, acceptance=acceptance)
-            report["input_sha256"] = fingerprints
-            report["source_errors"] = source_errors
-            args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
-                                   encoding="utf-8")
-            return 0 if report["status"] == "passed" else 1
+        if args.check_gold or acceptance:
+            gold_check = check_gold(gold, documents, source_hashes, acceptance=acceptance)
+            if args.check_gold or gold_check["status"] == "failed":
+                report = dict(gold_check) if args.check_gold else {
+                    "evaluation": "acceptance", "gold_check": gold_check,
+                }
+                report["input_sha256"] = fingerprints
+                report["source_errors"] = source_errors
+                args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                                       encoding="utf-8")
+                return 0 if gold_check["status"] == "passed" else 1
 
         from jsonschema.validators import validator_for
 

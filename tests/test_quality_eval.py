@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 import subprocess
 import sys
 from pathlib import Path
@@ -220,7 +221,7 @@ def test_team_contract_example():
     })
 
 
-def test_cli_with_pdf_and_report(tmp_path):
+def write_text_pdf(path, text):
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
     writer = pypdf.PdfWriter()
@@ -234,10 +235,13 @@ def test_cli_with_pdf_and_report(tmp_path):
         name("/Font"): DictionaryObject({name("/F1"): font})
     })
     content = DecodedStreamObject()
-    content.set_data(b"BT /F1 12 Tf 10 20 Td (Hail is covered.) Tj ET")
+    content.set_data(f"BT /F1 12 Tf 10 20 Td ({text}) Tj ET".encode("ascii"))
     page[name("/Contents")] = content
-    writer.write(tmp_path / "policy.pdf")
+    writer.write(path)
 
+
+def test_cli_with_pdf_and_report(tmp_path):
+    write_text_pdf(tmp_path / "policy.pdf", "Hail is covered.")
     gold = {"version": "test", "cases": [
         {"id": "test", "decision": "paid", "exclusions": [], "gaps": ["G"]}
     ]}
@@ -263,14 +267,18 @@ def test_cli_with_pdf_and_report(tmp_path):
     assert set(report["input_sha256"]) == inputs.keys()
 
 
-def test_cli_compares_25_verdicts_without_auditor(tmp_path):
+@pytest.mark.parametrize("with_pdfs", [True, False])
+def test_cli_compares_25_verdicts_without_auditor(tmp_path, with_pdfs):
     gold = {"version": "test", "cases": [
-        {"id": str(i), "document": str(i % 5), "decision": "paid",
+        {"id": str(i), "document": str(i % 5), "decision": "выплата",
          "exclusions": [], "gaps": []}
         for i in range(25)
     ]}
+    response = {**RESPONSE, "verdict": {**RESPONSE["verdict"], "outcome": "выплата"}}
+    schema = deepcopy(SCHEMA)
+    schema["properties"]["verdict"]["anyOf"][0]["properties"]["outcome"]["enum"] = ["выплата", "отказ"]
     baseline = {"gold_version": "test", "configuration": {}, "cases": [
-        {"id": str(i), "response": RESPONSE, "exclusions": [], "gaps": []}
+        {"id": str(i), "response": response, "exclusions": [], "gaps": []}
         for i in range(20)
     ]}
     baseline["cases"].extend([
@@ -281,13 +289,24 @@ def test_cli_compares_25_verdicts_without_auditor(tmp_path):
     report_path = tmp_path / "report.json"
     script = Path(__file__).resolve().parents[1] / "quality_eval.py"
     command = [sys.executable, str(script), "--report", str(report_path)]
-    for label, data in {"gold": gold, "schema": SCHEMA, "sources": {},
+    sources = {str(i): f"policy-{i}.pdf" for i in range(5)}
+    if with_pdfs:
+        for i, filename in sources.items():
+            write_text_pdf(tmp_path / filename, f"Sample policy {i}")
+    for label, data in {"gold": gold, "schema": schema, "sources": sources,
                         "baseline": baseline}.items():
         path = tmp_path / f"{label}.json"
         path.write_text(json.dumps(data), encoding="utf-8")
         command.extend([f"--{label}", str(path)])
-    subprocess.run(command, check=True, capture_output=True)
+    result = subprocess.run(command, capture_output=True)
     report = json.loads(report_path.read_text(encoding="utf-8"))
+    if not with_pdfs:
+        assert result.returncode == 1
+        assert report["gold_check"]["status"] == "failed"
+        assert len(report["source_errors"]) == 5
+        assert "without_auditor" not in report
+        return
+    assert result.returncode == 0
     baseline_report = report["without_auditor"]
     assert baseline_report["matched"] == 20
     assert baseline_report["mismatched"] == 5
