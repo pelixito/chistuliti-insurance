@@ -34,15 +34,15 @@
 
 ## Полные правила страхования и тарифы
 
-Опубликованные правила и тарифы собраны в папках `osago`, `dms` и `kasko`. Даты в таблице относятся к сохранённым редакциям.
+Опубликованные правила и тарифы собраны в папках `osago`, `dms` и `kasko`. Даты в таблице относятся к сохранённым редакциям. Ссылки «Скачать PDF» в строках ДМС открывают файлы напрямую, минуя встроенный предпросмотр GitHub.
 
 | Вид | Документ | PDF в репозитории | Источник |
 | --- | --- | --- | --- |
 | ОСАГО | Положение Банка России от 01.04.2024 № 837-П, первоначальная редакция со всеми приложениями | [PDF](./osago/cbr-837-p-2024-04-01.pdf), 44 стр. | [ГАРАНТ](https://www.garant.ru/products/ipo/prime/doc/409468139/), [Вестник Банка России, с. 15–58](https://www.cbr.ru/Queries/XsltBlock/File/131643/-1/2506#page=17), [текст с изменениями](https://base.garant.ru/409568139/) |
-| ДМС | АО «СОГАЗ» — правила ДМС граждан в редакции от 22.07.2019 с тарифами от 30.06.2020 | [PDF](./dms/sogaz-dms-2019-07-22.pdf), 89 стр. | [СОГАЗ](https://www.sogaz.ru/upload/iblock/f12/003_pravila-dobrovolnogo-meditsinskogo-strakhovaniya-grazhdan-ot-22.07.2019_tarify-ot-30.06.2020.pdf) |
-| ДМС | ООО «СК СОГАЗ-ЖИЗНЬ» — правила ДМС в редакции от 01.11.2019 | [PDF](./dms/sogaz-life-dms-rules.pdf), 21 стр. | [СОГАЗ-ЖИЗНЬ](https://sogaz-life.ru/upload/x36/2481b190c1ef287d4a007159.pdf) |
-| ДМС | ООО СК «Газпром Страхование» — правила ДМС по приказу от 01.04.2022 № 20-од | [PDF](./dms/gazprom-insurance-dms-rules-2022-04-01.pdf), 82 стр. | [Газпром Страхование](https://gazpromins.ru/documents/pravila-dobrovolnogo-medicinskogo-strahovaniya-ot-01-04-2022-20-od.pdf) |
-| ДМС | ООО СК «Газпром Страхование» — тарифы к правилам ДМС от 01.04.2022, приложение № 1.1 к приказу № 20-од | [PDF](./dms/gazprom-insurance-dms-tariffs-2022-04-01.pdf), 4 стр. | [PDF на сайте СОГАЗ](https://www.sogaz.ru/vtbins/documents/tarify-k-pravilam-dobrovolnogo-medicinskogo-strahovaniya-ot-01-04-2022-20-od.pdf) |
+| ДМС | АО «СОГАЗ» — правила ДМС граждан в редакции от 22.07.2019 с тарифами от 30.06.2020 | [Скачать PDF](https://github.com/pelixito/chistuliti-insurance/raw/refs/heads/document-examples/dms/sogaz-dms-2019-07-22.pdf), 89 стр. | [СОГАЗ](https://www.sogaz.ru/upload/iblock/f12/003_pravila-dobrovolnogo-meditsinskogo-strakhovaniya-grazhdan-ot-22.07.2019_tarify-ot-30.06.2020.pdf) |
+| ДМС | ООО «СК СОГАЗ-ЖИЗНЬ» — правила ДМС в редакции от 01.11.2019 | [Скачать PDF](https://github.com/pelixito/chistuliti-insurance/raw/refs/heads/document-examples/dms/sogaz-life-dms-rules.pdf), 21 стр. | [СОГАЗ-ЖИЗНЬ](https://sogaz-life.ru/upload/x36/2481b190c1ef287d4a007159.pdf) |
+| ДМС | ООО СК «Газпром Страхование» — правила ДМС по приказу от 01.04.2022 № 20-од | [Скачать PDF](https://github.com/pelixito/chistuliti-insurance/raw/refs/heads/document-examples/dms/gazprom-insurance-dms-rules-2022-04-01.pdf), 82 стр. | [Газпром Страхование](https://gazpromins.ru/documents/pravila-dobrovolnogo-medicinskogo-strahovaniya-ot-01-04-2022-20-od.pdf) |
+| ДМС | ООО СК «Газпром Страхование» — тарифы к правилам ДМС от 01.04.2022, приложение № 1.1 к приказу № 20-од | [Скачать PDF](https://github.com/pelixito/chistuliti-insurance/raw/refs/heads/document-examples/dms/gazprom-insurance-dms-tariffs-2022-04-01.pdf), 4 стр. | [PDF на сайте СОГАЗ](https://www.sogaz.ru/vtbins/documents/tarify-k-pravilam-dobrovolnogo-medicinskogo-strahovaniya-ot-01-04-2022-20-od.pdf) |
 | КАСКО | СПАО «Ингосстрах» — правила страхования транспортных средств от 13.05.2025 | [PDF](./kasko/ingosstrakh-vehicle-rules-2025-05-13.pdf), 101 стр. | [Ингосстрах](https://ingos.ru/docs/prav_strakh_ts-13-05-2025.pdf), [исходная ссылка](https://www.ingos.ru/docs/prav_strakh_ts-13-05-2025.pdf) |
 | КАСКО | АО «СОГАЗ» — правила страхования ТС, гражданской ответственности и финансовых рисков (включая GAP), редакция от 01.03.2024 | [PDF](./kasko/sogaz-vehicle-liability-gap-2024-03-01.pdf), 111 стр. | [СОГАЗ](https://www.sogaz.ru/upload/iblock/f7f/5cuu6baobbq3y8xrgwh8qgo8070o0vk8/170_Pravila-strakhovaniya-TS-GO-FR-GAP-ot-01.03.2024.pdf) |
 | КАСКО | АО «АльфаСтрахование» — правила страхования средств наземного транспорта от 29.05.2025 | [PDF](./kasko/alfastrakhovanie-vehicle-rules-2025-05-29.pdf), 35 стр. | [Каталог правил КАСКО](https://www.alfastrah.ru/rules/avtomobil/kasko/), [PDF страховщика](https://www.alfastrah.ru/upload/iblock/da8/6hxelk9vq4cnlhue3okjcluz1lowk2k0.pdf) |
@@ -52,3 +52,4 @@
 - [About documents.md](./About%20documents.md) — правовая база, различия между видами страхования и списки полей для проверки.
 - [description.md](./description.md) — какие данные обычно указывают в полисах и в каких форматах их выпускают. Актуальные ссылки на файлы после переноса приведены в таблицах выше.
 - [insurance-policy-examples.md](./insurance-policy-examples.md) — разбор опубликованных образцов и замечания к их формулировкам.
+- [Ошибки и неточности](./%D0%BE%D1%88%D0%B8%D0%B1%D0%BA%D0%B8%20%D0%B8%20%D0%BD%D0%B5%D1%82%D0%BE%D1%87%D0%BD%D0%BE%D1%81%D1%82%D0%B8.md) — замечания к опубликованным правилам, тарифам и источникам.
