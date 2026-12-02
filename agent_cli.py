@@ -18,6 +18,21 @@ from quote_verification import verify_quote
 from verdict_agent import run_agent, validate_agent_input
 
 
+CA_PATH = Path(__file__).resolve().parent / "certs" / "russian_trusted_root_ca.pem"
+
+
+def create_model(*, timeout=None):
+    return GigaChat(
+        credentials=os.environ["GIGACHAT_CREDENTIALS"],
+        scope=os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"),
+        ca_bundle_file=str(CA_PATH),
+        base_url="https://gigachat.devices.sberbank.ru/api/v1",
+        model="GigaChat",
+        temperature=0,
+        timeout=timeout,
+    )
+
+
 def run_demo(data, model):
     """Вернуть объяснения и вердикт по одному учебному JSON."""
     if not isinstance(data, dict):
@@ -128,11 +143,10 @@ def main():
         print("Не задан GIGACHAT_CREDENTIALS в .env или переменных окружения.", file=sys.stderr)
         return 2
     try:
-        ca_path = Path(__file__).resolve().parent / "certs" / "russian_trusted_root_ca.pem"
-        if not ca_path.is_file():
+        if not CA_PATH.is_file():
             print("Не найден файл сертификата для подключения GigaChat.", file=sys.stderr)
             return 2
-        model = GigaChat(credentials=os.environ["GIGACHAT_CREDENTIALS"], scope=os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"), ca_bundle_file=str(ca_path), base_url="https://gigachat.devices.sberbank.ru/api/v1", model="GigaChat", temperature=0)
+        model = create_model()
         if pdf_mode:
             result = run_pdf(Path(args[1]), args[2], args[3], model)
         elif parsed_mode:

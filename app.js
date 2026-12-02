@@ -26,6 +26,10 @@ const documentPreview = byId("document-preview");
 const suggestions = byId("suggestions");
 const composer = byId("composer");
 const question = byId("question");
+const eventPicker = byId("event-picker");
+const insuranceEvent = byId("insurance-event");
+const sendButton = byId("send");
+const privacyText = byId("privacy-text");
 const chatScroll = byId("chat-scroll");
 const messages = byId("messages");
 const main = document.querySelector(".main");
@@ -37,6 +41,10 @@ const folders = new Map([
 ]);
 const demoName = "Пример полиса КАСКО";
 const demo = { id: "demo", name: demoName, category: "КАСКО", practice: true };
+const connectedMode = location.protocol !== "file:";
+const activeRequests = new Set();
+const offlineDemoGreeting = "Открыт учебный пример КАСКО. Спросите о покрытии, исключениях или о том, что будет при ДТП.";
+const offlinePdfGreeting = "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF. Разбор загруженных документов пока не подключён.";
 const chats = new Map([[demo.id, demo]]);
 const openFolders = new Set([demo.category]);
 const pendingFolders = new Set();
@@ -341,10 +349,17 @@ function updateChatHeader() {
   byId("chat-title").textContent = currentChat?.name ?? "Новый чат";
   byId("chat-title").title = currentChat?.name ?? "";
   renameChat.hidden = !currentChat;
-  activeButton.hidden = !currentChat?.file && currentChat?.id !== demo.id;
+  activeButton.hidden = !currentChat?.file && !currentChat?.practice;
   const fileName = currentChat?.fileName ?? currentChat?.name ?? "";
   byId("active-name").textContent = fileName;
   activeButton.title = fileName;
+}
+
+function greeting(chat) {
+  if (chat.file) {
+    return connectedMode ? "Полис добавлен. Выберите событие и опишите, что произошло." : offlinePdfGreeting;
+  }
+  return connectedMode ? "Открыт учебный полис КАСКО для проверки угона. Попробуйте пример ниже или опишите обстоятельства угона." : offlineDemoGreeting;
 }
 
 function activate(chat) {
@@ -354,16 +369,15 @@ function activate(chat) {
     openFolders.add(category);
     if (!chat.messages) {
       chat.messages = [];
-      if (chat.practice) {
-        chat.messages.push({ role: "assistant", text: "Открыт учебный пример КАСКО. Спросите о покрытии, исключениях или о том, что будет при ДТП." });
-      } else if (chat.file) {
-        chat.messages.push({ role: "assistant", text: "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF. Разбор загруженных документов пока не подключён." });
+      if (chat.practice || chat.file) {
+        chat.messages.push({ role: "assistant", text: greeting(chat) });
       }
     }
   }
   updateChatHeader();
   fileError.hidden = true;
   question.value = "";
+  insuranceEvent.value = "";
   renderChat();
   updateComposer();
   return renderFolders().get(chat?.id);
@@ -381,22 +395,63 @@ function openChat(chat) {
 }
 
 function renderChat() {
-  const messagesForChat = currentChat?.messages ?? [];
-  byId("welcome").hidden = Boolean(currentChat?.practice || currentChat?.file);
-  byId("conversation").hidden = !messagesForChat.length;
+  const chat = currentChat;
+  const history = chat?.messages ?? [];
+  const busy = activeRequests.has(chat?.id);
+  const displayed = busy ? [...history, { role: "assistant", text: "Проверяю условия полиса…" }] : history;
+  const canSend = Boolean(chat?.practice || (connectedMode && chat?.file));
+  const demoChat = Boolean(chat?.practice && !chat.file);
+  byId("welcome").hidden = Boolean(chat?.practice || chat?.file);
+  byId("conversation").hidden = !displayed.length;
   messages.replaceChildren();
-  for (const message of messagesForChat) {
+  for (const message of displayed) {
     const row = create("div", "", "message " + message.role);
     if (message.role === "assistant") {
       const avatar = create("span", "", "assistant-avatar");
       avatar.append(icon("shield"));
       row.append(avatar);
     }
-    row.append(create("div", message.text, "bubble"));
+    const text = connectedMode && message === history[0] && [offlineDemoGreeting, offlinePdfGreeting].includes(message.text)
+      ? greeting(chat)
+      : message.text;
+    const bubble = create("div", text, "bubble");
+    if (connectedMode && message.citations?.length) {
+      const list = create("ul", "", "citation-list");
+      for (const { source, quote } of message.citations) {
+        const label = [source.source_file, "стр. " + source.page];
+        if (source.clause_number) label.push("п. " + source.clause_number);
+        const button = create("button", label.join(", "), "citation-source");
+        button.type = "button";
+        button.addEventListener("click", () => openDocument(chat, source));
+        const item = create("li");
+        item.append(button, create("blockquote", quote));
+        list.append(item);
+      }
+      bubble.append(list);
+    }
+    row.append(bubble);
     messages.append(row);
   }
-  chatScroll.scrollTop = messagesForChat.length ? chatScroll.scrollHeight : 0;
-  suggestions.hidden = composer.hidden = !currentChat?.practice;
+  chatScroll.scrollTop = displayed.length ? chatScroll.scrollHeight : 0;
+  suggestions.hidden = !demoChat;
+  for (const button of suggestions.querySelectorAll("button")) {
+    button.hidden = Boolean(button.dataset.event) !== connectedMode;
+    button.disabled = busy;
+  }
+  composer.hidden = !canSend;
+  eventPicker.hidden = !canSend || !connectedMode;
+  for (const option of insuranceEvent.options) {
+    option.hidden = demoChat && option.value !== "theft";
+  }
+  if (connectedMode && demoChat) insuranceEvent.value = "theft";
+  insuranceEvent.required = canSend && connectedMode;
+  insuranceEvent.disabled = busy;
+  sendButton.disabled = busy;
+  question.placeholder = connectedMode ? "Опишите, что произошло…" : "Задайте вопрос о полисе…";
+  question.setAttribute("aria-label", connectedMode ? "Описание события" : "Вопрос о полисе");
+  privacyText.textContent = canSend && connectedMode
+    ? "Описание события и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
+    : "Файлы хранятся в браузере.";
 }
 
 function replyTo(text) {
@@ -412,14 +467,71 @@ function replyTo(text) {
   return "В этом учебном примере есть готовые ответы о покрытии, исключениях и ДТП. Выберите один из примеров вопросов под чатом.";
 }
 
-function sendQuestion(text) {
+function encodePdf(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",", 2)[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function assistantReply(result) {
+  if (!result.verdict) {
+    const heading = result.status === "insufficient_evidence" ? "Недостаточно данных\n" : "";
+    return { role: "assistant", text: heading + result.message };
+  }
+  const verdict = result.verdict;
+  const heading = verdict.outcome === "payout" ? "Выплата" : "Отказ";
+  const lines = [heading, verdict.reason];
+  if (verdict.limit_rub != null) lines.push("Лимит: " + verdict.limit_rub.toLocaleString("ru-RU") + " ₽");
+  if (verdict.deductible_rub != null) lines.push("Франшиза: " + verdict.deductible_rub.toLocaleString("ru-RU") + " ₽");
+  return { role: "assistant", text: lines.join("\n"), citations: verdict.citations };
+}
+
+async function sendQuestion(text) {
+  const chat = currentChat;
   const cleaned = text.trim();
-  if (!cleaned || !currentChat?.practice) return;
-  currentChat.messages.push({ role: "user", text: cleaned }, { role: "assistant", text: replyTo(cleaned) });
-  void save("policies", currentChat);
+  if (!cleaned || activeRequests.has(chat?.id) || !(chat?.practice || (connectedMode && chat?.file))) return;
+  const file = chat.file;
+  const eventId = insuranceEvent.value;
+  if (connectedMode && !eventId) return;
+
+  chat.messages.push({ role: "user", text: cleaned });
   question.value = "";
   updateComposer();
+  if (!connectedMode) {
+    chat.messages.push({ role: "assistant", text: replyTo(cleaned) });
+    void save("policies", chat);
+    renderChat();
+    return;
+  }
+
+  activeRequests.add(chat.id);
+  void save("policies", chat);
   renderChat();
+  let answer;
+  try {
+    const payload = { event_id: eventId, facts: cleaned };
+    if (file) {
+      payload.filename = chat.fileName;
+      payload.pdf_base64 = await encodePdf(file);
+    }
+    const response = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    answer = assistantReply(await response.json());
+  } catch {
+    answer = { role: "assistant", text: "Не удалось получить ответ. Проверьте, запущен ли локальный сервер, и повторите запрос." };
+  }
+  activeRequests.delete(chat.id);
+  if (chat.file === file) {
+    chat.messages.push(answer);
+    void save("policies", chat);
+  }
+  if (currentChat?.id === chat.id) renderChat();
 }
 
 function updateComposer() {
@@ -436,12 +548,13 @@ question.addEventListener("keydown", (event) => {
 });
 composer.addEventListener("submit", (event) => {
   event.preventDefault();
-  sendQuestion(question.value);
+  void sendQuestion(question.value);
 });
 suggestions.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-question]");
   if (!button) return;
-  sendQuestion(button.dataset.question);
+  if (connectedMode) insuranceEvent.value = button.dataset.event;
+  void sendQuestion(button.dataset.question);
 });
 tryDemo.addEventListener("click", () => {
   const chat = currentChat ?? chats.get(demo.id);
@@ -451,7 +564,7 @@ tryDemo.addEventListener("click", () => {
   }
   activate(chat);
   if (chat.id !== demo.id) void save("policies", chat);
-  suggestions.querySelector("button").focus();
+  suggestions.querySelector("button:not([hidden])").focus();
 });
 
 async function prepareFile(file) {
@@ -516,6 +629,7 @@ byId("category-form").addEventListener("submit", (event) => {
   const chat = currentChat ?? { id: crypto.randomUUID(), category: policyCategory.value, name: pendingFile.name };
   chat.file = pendingFile.slice(0, pendingFile.size, "application/pdf");
   chat.fileName = pendingFile.name;
+  chat.practice = false;
   delete chat.messages;
   chats.set(chat.id, chat);
   void save("policies", chat);
@@ -555,10 +669,19 @@ byId("account-form").addEventListener("submit", (event) => {
   accountDialog.close();
 });
 
-activeButton.addEventListener("click", () => {
-  if (!currentChat) return;
-  byId("document-title").textContent = currentChat.fileName ?? currentChat.name;
-  if (currentChat.id === demo.id) {
+function openDocument(chat, source = {}) {
+  let filename = source.source_file ?? chat.fileName ?? chat.name;
+  let url;
+  if (chat.file) {
+    previewUrl = URL.createObjectURL(chat.file);
+    url = previewUrl;
+  } else if (connectedMode) {
+    filename = source.registry_id === "kasko-rules-v1" ? "kasko-rules-v1.pdf" : "kasko-policy.pdf";
+    url = "/examples/pilot/" + filename;
+  }
+
+  byId("document-title").textContent = filename;
+  if (!url) {
     documentPreview.replaceChildren(
       create("p", "Учебный пример полиса КАСКО для демонстрации чата."),
       create("p", "Покрытие: повреждения при ДТП и граде, угон автомобиля."),
@@ -566,16 +689,19 @@ activeButton.addEventListener("click", () => {
       create("p", "Исключения: естественный износ, поломки без ДТП и ущерб при управлении человеком, который не допущен к вождению по договору."),
     );
   } else {
-    previewUrl = URL.createObjectURL(currentChat.file);
     const view = create("iframe");
-    view.src = previewUrl;
+    view.src = Number.isInteger(source.page) ? url + "#page=" + source.page : url;
     view.title = "Предпросмотр PDF";
     const download = create("a", "Скачать PDF");
-    download.href = previewUrl;
-    download.download = currentChat.fileName ?? currentChat.name;
+    download.href = url;
+    download.download = filename;
     documentPreview.replaceChildren(view, download);
   }
   documentDialog.showModal();
+}
+
+activeButton.addEventListener("click", () => {
+  if (currentChat) openDocument(currentChat);
 });
 documentDialog.addEventListener("close", () => {
   documentPreview.replaceChildren();

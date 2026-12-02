@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .models import ClauseFragment, Policy
 from .pdf_ingestion import PdfInputError
-from .registry import RegisteredDocument, load_document, load_registry
+from .registry import load_document, load_registry
 from .rule_index import semantic_search
 
 
@@ -15,6 +15,7 @@ _EVENTS = {
     "wear": re.compile(r"\bизнос\w*", re.IGNORECASE),
     "theft": re.compile(r"\b(?:угон|угна|хищ|похищ|краж)\w*", re.IGNORECASE),
 }
+PILOT_EVENTS = tuple(_EVENTS)
 _EXCLUSION = re.compile(
     r"\b(?:не\s+покрыва\w+|не\s+явля\w+\s+страхов\w+\s+случа\w+"
     r"|исключ[её]н(?:о|а|ы)?|не\s+возмеща\w*)\b", re.IGNORECASE,
@@ -29,18 +30,13 @@ _MONEY = {
 }
 
 
-def _quote(
-    fragment: ClauseFragment, document: Policy, name: str, entry: RegisteredDocument
-) -> dict:
+def _quote(fragment: ClauseFragment, document: Policy, source_details: dict) -> dict:
     return {
         "quote": fragment.text,
         "source": {
             "document_id": document.document_id,
             "source_file": document.source,
-            "registry_id": name,
-            "document_kind": entry.kind,
-            "edition": entry.edition,
-            "source_url": str(entry.source_url) if entry.source_url else document.source_url,
+            **source_details,
             "page": fragment.source.page_number,
             "clause_number": fragment.source.clause_number,
         },
@@ -48,7 +44,7 @@ def _quote(
 
 
 def _matching_clauses(
-    document: Policy, name: str, entry: RegisteredDocument, event: str, overridden: tuple[str, ...]
+    document: Policy, source_details: dict, event: str, overridden: tuple[str, ...]
 ):
     groups: dict[int, list[ClauseFragment]] = defaultdict(list)
     for index, fragment in enumerate(document.clause_fragments, 1):
@@ -79,12 +75,17 @@ def _matching_clauses(
 
             yield {
                 "kind": kind,
-                **_quote(fragment, document, name, entry),
+                **_quote(fragment, document, source_details),
                 **amounts,
                 "supporting_quotes": [
-                    _quote(part, document, name, entry) for part in fragments if part is not fragment
+                    _quote(part, document, source_details) for part in fragments if part is not fragment
                 ],
             }
+
+
+def select_policy_clauses(document: Policy, event_id: str) -> list[dict]:
+    """Подобрать условия из загруженного полиса по учебному событию."""
+    return list(_matching_clauses(document, {"document_kind": "policy"}, event_id, ()))
 
 
 def prepare_agent_input(
@@ -131,9 +132,13 @@ def prepare_agent_input(
                 "status": "insufficient_evidence",
                 "message": f"Редакция правил {name} недоступна: {error}",
             }
-        current = list(_matching_clauses(
-            document, name, registered, event_id, entry.overrides.get(name, ())
-        ))
+        source_details = {
+            "registry_id": name,
+            "document_kind": registered.kind,
+            "edition": registered.edition,
+            "source_url": str(registered.source_url) if registered.source_url else document.source_url,
+        }
+        current = list(_matching_clauses(document, source_details, event_id, entry.overrides.get(name, ())))
         if current and index_dir is not None:
             matches = semantic_search(
                 index_dir, f"{query} {facts}", registry_ids=[name], limit=20

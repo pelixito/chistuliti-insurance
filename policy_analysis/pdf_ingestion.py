@@ -43,6 +43,11 @@ def _read_policy(stream: BinaryIO, name: str, url: str | None = None) -> Policy:
     return Policy(document_id, name, pages, extract_clause_fragments(pages, document_id), url)
 
 
+def read_policy_pdf_bytes(data: bytes, filename: str) -> Policy:
+    """Прочитать PDF, который уже находится в памяти."""
+    return _read_policy(BytesIO(data), filename)
+
+
 def read_policy_pdf(source: Path | str) -> Policy:
     """Прочитать локальный PDF или скачать его с HTTP(S)-адреса."""
     if isinstance(source, str) and source.lower().startswith(("https://", "http://")):
