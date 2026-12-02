@@ -270,9 +270,26 @@ def test_verdict_agrees_with_clause_applicability(coverage, exclusion, proposed,
 class CheckedModel:
     def __init__(self, first, checks):
         self.answers = iter([first, json.dumps({"facts": checks, "reason": "Проверено"})])
+        self.requests = []
 
     def invoke(self, messages):
+        self.requests.append(messages)
         return SimpleNamespace(content=next(self.answers))
+
+
+def test_fact_check_specifies_every_required_index_when_a_limit_is_omitted():
+    limit = {**CLAUSES[0], "kind": "limit"}
+    checks = [
+        {"clause_index": 0, "fact": "Покрытие есть.", "status": "confirmed"},
+        {"clause_index": 2, "fact": "Износа не было.", "status": "refuted"},
+    ]
+    model = CheckedModel(response("decided", "payout", 0), checks)
+
+    assert run_agent("hail", "Факты", [CLAUSES[0], limit, CLAUSES[1]], model)["status"] == "decided"
+
+    request = json.loads(model.requests[1][1].content)
+    assert request["required_clause_indices"] == [0, 2]
+    assert [clause["index"] for clause in request["clauses"]] == request["required_clause_indices"]
 
 
 @pytest.mark.parametrize("indices", [[0], [0, 0], [0, 2], [0, True], [0, None]])
