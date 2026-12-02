@@ -45,6 +45,11 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
+    args = sys.argv[1:]
+    if args not in ([], ["--text-only"]):
+        print("Использование: python -m agent_check [--text-only]", file=sys.stderr)
+        return 2
+    text_only = bool(args)
     load_dotenv(ROOT / ".env")
     credentials = os.getenv("GIGACHAT_CREDENTIALS")
     ca_path = ROOT / "certs" / "russian_trusted_root_ca.pem"
@@ -58,11 +63,15 @@ def main():
         model = GigaChat(credentials=credentials, scope=os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"), ca_bundle_file=str(ca_path), base_url="https://gigachat.devices.sberbank.ru/api/v1", model="GigaChat", temperature=0)
         all_ok = True
         for case in cases:
-            result = run_agent(case["event_id"], case["facts"], case["clauses"], model,
-                               required_facts=case.get("required_facts"))
+            required_facts = None if text_only else case.get("required_facts")
+            result = run_agent(
+                case["event_id"], case["facts"], case["clauses"], model, required_facts=required_facts
+            )
             problems = compare_result(case, result)
             all_ok = all_ok and not problems
-            print(json.dumps({"case": case["name"], "expected": case["expected"], "match": not problems, "differences": problems, "result": result}, ensure_ascii=False), flush=True)
+            print(json.dumps({"case": case["name"], "expected": case["expected"], "match": not problems, "differences": problems,
+                              "facts_mode": "structured" if required_facts is not None else "text", "result": result},
+                             ensure_ascii=False), flush=True)
         print(f"Совпадение всех сценариев: {'да' if all_ok else 'нет'}")
         return 0 if all_ok else 1
     except (OSError, ValueError, KeyError, TypeError, IndexError):

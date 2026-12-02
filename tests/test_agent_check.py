@@ -1,3 +1,9 @@
+import json
+import sys
+
+import pytest
+
+import agent_check
 from agent_check import compare_result
 
 
@@ -19,3 +25,31 @@ def test_compare_unknown_and_service_error():
     assert compare_result(case, {"status": "insufficient_evidence", "verdict": None, "message": "Недостаточно данных."}) == []
     assert compare_result(case, {"status": "error", "verdict": None, "message": "Ошибка."})
     assert compare_result(case, {"status": "insufficient_evidence", "verdict": None, "message": ""})
+
+
+@pytest.mark.parametrize("text_only", [False, True])
+def test_agent_check_mode_uses_same_cases_and_expectations(monkeypatch, capsys, text_only):
+    seen = []
+
+    def run_agent(event_id, facts, clauses, model, *, required_facts):
+        seen.append(required_facts)
+        return {"status": "insufficient_evidence", "verdict": None, "message": "Учебный результат."}
+
+    args = ["agent_check", "--text-only"] if text_only else ["agent_check"]
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
+    monkeypatch.setattr(agent_check, "load_dotenv", lambda path: None)
+    monkeypatch.setattr(agent_check, "GigaChat", lambda **kwargs: object())
+    monkeypatch.setattr(agent_check, "run_agent", run_agent)
+
+    assert agent_check.main() == 1
+
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()[:-1]]
+    cases = json.loads((agent_check.ROOT / "examples/agent-check/cases.json").read_text(encoding="utf-8"))
+    assert [(record["case"], record["expected"]) for record in records] == [
+        (case["name"], case["expected"]) for case in cases
+    ]
+    assert seen == [None if text_only else case.get("required_facts") for case in cases]
+    assert [record["facts_mode"] for record in records] == [
+        "text" if facts is None else "structured" for facts in seen
+    ]
