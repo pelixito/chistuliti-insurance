@@ -70,6 +70,24 @@ def test_metrics_on_exactly_25_cases():
     assert report["gap_recall"] is None
 
 
+@pytest.mark.parametrize("annotations", [{}, {"exclusions": "A", "gaps": "G"}])
+def test_missing_or_invalid_annotations_preserve_verdict_and_block_metrics(annotations):
+    gold = {"version": "test", "cases": [
+        {"id": "test", "decision": "paid", "exclusions": ["A"], "gaps": ["G"]},
+    ]}
+    run = {"gold_version": "test", "configuration": {"rules_version": "test"}, "cases": [
+        {"id": "test", "response": RESPONSE, **annotations},
+    ]}
+    validator = jsonschema.Draft202012Validator(SCHEMA)
+    report = evaluate(gold, run, validator, {}, str, acceptance=False)
+    assert report["matched"] == 1
+    assert report["precision"] is None
+    assert report["recall"] is None
+    assert report["gap_recall"] is None
+    assert report["cases"][0]["unscored_gaps"] == ["G"]
+    assert report["cases"][0]["annotation_errors"].keys() == {"exclusions", "gaps"}
+
+
 def test_gold_check_requires_five_distinct_readable_pdfs_and_valid_annotations():
     cases = [
         {"id": str(i), "document": str(i % 5), "decision": "отказ",
@@ -140,7 +158,7 @@ def test_missing_run_response_cannot_inflate_auditor_uplift():
     result = compare_modes(baseline, audited, "percentage_points")
     assert result["uplift_target"] == {
         "status": "unchecked",
-        "reason": "missing or invalid responses for cases with annotated gaps",
+        "reason": "missing or invalid responses or gap annotations",
     }
     assert result["paired_gaps"] == [{
         "case_id": "test", "gap": "G", "without_auditor": None, "with_auditor": True,
