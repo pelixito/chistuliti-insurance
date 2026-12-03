@@ -3,8 +3,8 @@ import sys
 
 import pytest
 
-import agent_check
-from agent_check import compare_result
+from policy_analysis.quality import agent_check
+from policy_analysis.quality.agent_check import compare_result
 
 
 CLAUSE = {"kind": "exclusion", "quote": "Износ не покрывается.", "source": {"page": 1, "clause_number": "3.1"}, "limit_rub": None, "deductible_rub": None}
@@ -39,13 +39,13 @@ def test_agent_check_mode_uses_same_cases_and_expectations(monkeypatch, capsys, 
     monkeypatch.setattr(sys, "argv", args)
     monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
     monkeypatch.setattr(agent_check, "load_dotenv", lambda path: None)
-    monkeypatch.setattr(agent_check, "GigaChat", lambda **kwargs: object())
+    monkeypatch.setattr(agent_check, "create_model", lambda **kwargs: object())
     monkeypatch.setattr(agent_check, "run_agent", run_agent)
 
     assert agent_check.main() == 1
 
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()[:-1]]
-    cases = json.loads((agent_check.ROOT / "examples/agent-check/cases.json").read_text(encoding="utf-8"))
+    cases = json.loads((agent_check.PROJECT_ROOT / "examples/agent-check/cases.json").read_text(encoding="utf-8"))
     assert [(record["case"], record["expected"]) for record in records] == [
         (case["name"], case["expected"]) for case in cases
     ]

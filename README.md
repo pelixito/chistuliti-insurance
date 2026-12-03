@@ -2,6 +2,22 @@
 
 Учебный проект для кейса Сбер 6. Команды читают PDF с текстовым слоем, подбирают условия из полиса и применимых правил, а агент объясняет условия и проверяет учебные события с указанием источников. Пилот вердиктов поддерживает град, износ и угон в КАСКО.
 
+## Структура репозитория
+
+| Папка | Что в ней лежит |
+| --- | --- |
+| [policy_analysis/](policy_analysis/) | Чтение PDF, модели данных, подбор условий и поиск по правилам |
+| [policy_analysis/agent/](policy_analysis/agent/) | Вердикт, объяснение условий, проверка цитат и подключение к GigaChat |
+| [policy_analysis/cli/](policy_analysis/cli/) | Команды анализа полиса и объяснения условий |
+| [policy_analysis/quality/](policy_analysis/quality/) | Проверки агента и инструменты оценки К5 |
+| [web/](web/) | HTML, CSS, JavaScript и изображения. HTTP-сервер находится в [policy_analysis/web.py](policy_analysis/web.py) |
+| [examples/](examples/) | Учебные полисы, реестры и сценарии для повторяемого запуска |
+| [corpus/](corpus/) | Бланки, заполненные образцы, опубликованные правила и реестры документов |
+| [docs/](docs/), [openspec/](openspec/), [schemas/](schemas/) | Документация, спецификации поведения и формат выходного JSON |
+| [tests/](tests/) | Автоматические проверки |
+
+Веб-сервер, команды К3 и скрипты оценки теперь запускаются как модули пакета policy_analysis. Команды приведены ниже и в [инструкции К5](docs/quality-assurance.md).
+
 ## Установка
 
 Используйте Python 3.12, как в CI. Из корня репозитория в PowerShell:
@@ -27,13 +43,13 @@ python -m policy_analysis.retrieve examples/pilot/registry.json kasko-policy the
 
 ```powershell
 # Вердикт по граду на учебном PDF по локальным правилам
-python -m policy_cli examples/demo-policy.pdf hail
+python -m policy_analysis.cli.policy_cli examples/demo-policy.pdf hail
 
 # Вердикт и объяснения по готовым условиям через GigaChat
-python -m agent_cli --explain examples/agent-hail.json
+python -m policy_analysis.cli.agent_cli --explain examples/agent-hail.json
 
 # Сверка ответов GigaChat с 13 учебными ожиданиями
-python -m agent_check
+python -m policy_analysis.quality.agent_check
 ```
 
 Для вердикта через GigaChat CLI агента также принимает `--pdf ПУТЬ.pdf СОБЫТИЕ "Факты"` или `--parsed-pdf ПУТЬ.json СОБЫТИЕ "Факты"`. Эти режимы распознают учебные формулировки и сверяют цитату с текстом страницы. Проверка цитаты подтверждает её наличие в документе. Применимость условия оценивает модель. [Спецификация агента](docs/agent-spec.md) · [Объяснения условий](docs/explain-spec.md)
@@ -54,16 +70,16 @@ python -m policy_analysis.rule_index search .chroma/public "машину укр�
 После установки зависимостей добавьте ключ в `.env` и запустите в корне проекта:
 
 ```powershell
-python -m web_server
+python -m policy_analysis.web
 ```
 
 Откройте [http://127.0.0.1:8765](http://127.0.0.1:8765), нажмите **«Открыть учебный чат»**, затем **«Проверить пример угона»**. Ожидается отказ с цитатой из правил на странице 12 и ссылками на страницы 1 и 2 полиса. Нажатие на источник открывает PDF на указанной странице.
 
 Чтобы проверить загруженный учебный или обезличенный PDF, откройте **«Мои полисы»**, добавьте файл, выберите град, износ или угон и опишите обстоятельства. Агент получает описание события и выбранные фрагменты PDF. Для загруженного полиса поиск условий ограничен его текстом. [Спецификация веб-чата](docs/web-agent-spec.md)
 
-При открытии [`index.html`](index.html) напрямую доступны учебные ответы, предпросмотр PDF и проверка черновика по локальным правилам. Для запроса к агенту откройте сайт через сервер.
+При открытии [`index.html`](web/index.html) напрямую доступны учебные ответы, предпросмотр PDF и проверка черновика по локальным правилам. Для запроса к агенту откройте сайт через сервер.
 
 ## Материалы команды
 
-- [Каталог бланков, заполненных образцов и правил](document-catalog.md) · [Реестр КАСКО](insurance-source-registers/sources-kasko.md) · [Реестр ОСАГО](insurance-source-registers/sources-osago.md) · [Реестр ДМС](insurance-source-registers/sources-dms.md) · [Сравнение аналогов](insurance-analogs.md)
+- [Каталог бланков, заполненных образцов и правил](corpus/README.md) · [Реестр КАСКО](corpus/registers/sources-kasko.md) · [Реестр ОСАГО](corpus/registers/sources-osago.md) · [Реестр ДМС](corpus/registers/sources-dms.md) · [Сравнение аналогов](docs/research/insurance-analogs.md)
 - [Проверка качества К5 и формат входных данных](docs/quality-assurance.md) · [Как работать с репозиторием](CONTRIBUTING.md) · [Доска команды](https://miro.com/app/board/uXjVEIzu7OI=/)

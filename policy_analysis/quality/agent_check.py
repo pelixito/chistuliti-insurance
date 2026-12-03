@@ -3,14 +3,13 @@
 import json
 import os
 import sys
-from pathlib import Path
 
 from dotenv import load_dotenv
-from langchain_gigachat.chat_models import GigaChat
 
-from verdict_agent import run_agent
+from policy_analysis.agent.verdict_agent import run_agent
+from policy_analysis.agent.gigachat import create_model
+from policy_analysis.paths import GIGACHAT_CA_PATH, PROJECT_ROOT
 
-ROOT = Path(__file__).resolve().parent
 
 
 def compare_result(case, result):
@@ -47,20 +46,18 @@ def main():
             stream.reconfigure(encoding="utf-8")
     args = sys.argv[1:]
     if args not in ([], ["--text-only"]):
-        print("Использование: python -m agent_check [--text-only]", file=sys.stderr)
+        print("Использование: python -m policy_analysis.quality.agent_check [--text-only]", file=sys.stderr)
         return 2
     text_only = bool(args)
-    load_dotenv(ROOT / ".env")
-    credentials = os.getenv("GIGACHAT_CREDENTIALS")
-    ca_path = ROOT / "certs" / "russian_trusted_root_ca.pem"
-    if not credentials or not ca_path.is_file():
+    load_dotenv(PROJECT_ROOT / ".env")
+    if not os.getenv("GIGACHAT_CREDENTIALS") or not GIGACHAT_CA_PATH.is_file():
         print("Не найден ключ GIGACHAT_CREDENTIALS или сертификат клиента.", file=sys.stderr)
         return 2
     try:
-        cases = json.loads((ROOT / "examples" / "agent-check" / "cases.json").read_text(encoding="utf-8"))
+        cases = json.loads((PROJECT_ROOT / "examples" / "agent-check" / "cases.json").read_text(encoding="utf-8"))
         if not isinstance(cases, list) or not cases:
             raise ValueError("empty cases")
-        model = GigaChat(credentials=credentials, scope=os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"), ca_bundle_file=str(ca_path), base_url="https://gigachat.devices.sberbank.ru/api/v1", model="GigaChat", temperature=0)
+        model = create_model()
         all_ok = True
         for case in cases:
             required_facts = None if text_only else case.get("required_facts")

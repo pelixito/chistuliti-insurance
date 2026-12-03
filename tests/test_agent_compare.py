@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from agent_compare import compare_runs, read_run
+from policy_analysis.quality.agent_compare import compare_runs, read_run
 
 
 def item(name, match, status, message=None, verdict=None):

@@ -21,7 +21,7 @@
 В [учебном JSON](../examples/explain-deductible.json) два вымышленных пункта с франшизой 12 000 ₽. Для обеих формулировок команда использует локальные шаблоны, которые извлекают сумму и применяют объяснение только при полном совпадении текста с поддерживаемой конструкцией. Остальные формулировки обрабатывает GigaChat.
 
 ```powershell
-.\.venv\Scripts\python.exe -m clause_explain_cli examples\explain-deductible.json all
+.\.venv\Scripts\python.exe -m policy_analysis.cli.clause_explain_cli examples\explain-deductible.json all
 ```
 
 Ожидания записаны до прогона. Сравниваем смысл объяснения. Допустимы разные формулировки.

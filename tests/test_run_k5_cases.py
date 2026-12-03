@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from run_k5_cases import run_review
+from policy_analysis.quality.run_k5_cases import run_review
 
 
 def test_review_compares_each_case_and_keeps_missing_conditions():
@@ -63,10 +63,9 @@ def test_cli_rechecks_saved_responses_without_agent_or_credentials(tmp_path):
     for name, value in (("cases", {"version": "draft", "cases": cases}),
                         ("responses", responses)):
         (tmp_path / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
-    script = Path(__file__).resolve().parents[1] / "run_k5_cases.py"
     output = tmp_path / "output.json"
     command = [
-        sys.executable, str(script), "--cases", str(tmp_path / "cases.json"),
+        sys.executable, "-m", "policy_analysis.quality.run_k5_cases", "--cases", str(tmp_path / "cases.json"),
         "--inputs", str(inputs), "--responses", str(tmp_path / "responses.json"),
         "--output", str(output),
     ]

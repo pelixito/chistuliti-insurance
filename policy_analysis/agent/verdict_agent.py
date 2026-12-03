@@ -6,7 +6,7 @@ from typing import Any, TypedDict
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 
-from clause_explain import validate_clause
+from policy_analysis.agent.clause_explain import validate_clause
 
 
 class AgentState(TypedDict, total=False):

@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from web_server import make_server
+from policy_analysis.web import make_server
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,9 +64,13 @@ def test_site_and_demo_verdict_with_real_pdf_citations():
         assert fetch("GET", "/workspace.html")[0] == 200
         assert fetch("GET", "/assets/brand.svg")[0] == 200
         assert fetch("GET", "/assets/kasko-road-background.webp")[0] == 200
-        assert fetch("GET", "/examples/pilot/kasko-rules-v1.pdf")[0] == 200
-        status, result = submit(fetch, DEMO_REQUEST)
+        status, pdf = fetch("GET", "/examples/pilot/kasko-rules-v1.pdf?version=1")
+        assert status == 200
+        assert pdf == (ROOT / "examples" / "pilot" / "kasko-rules-v1.pdf").read_bytes()
+        assert fetch("HEAD", "/examples/pilot/kasko-policy.pdf")[0] == 200
+        assert fetch("GET", "/examples/pilot/registry.json")[0] == 404
         assert fetch("GET", "/.env")[0] == 404
+        status, result = submit(fetch, DEMO_REQUEST)
 
     assert status == 200
     verdict = result["verdict"]

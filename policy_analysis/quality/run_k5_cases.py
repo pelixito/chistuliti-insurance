@@ -9,8 +9,10 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from prepare_k5_cases import git_output
-from quality_eval import index_cases
+from policy_analysis.agent_bridge import agent_cli_module
+
+from .prepare_k5_cases import git_output
+from .quality_eval import index_cases
 
 
 OUTCOMES = {"payout": "выплата", "denied": "отказ"}
@@ -137,8 +139,7 @@ def main():
             )
         else:
             directory = args.integration_dir.resolve(strict=True)
-            if not (directory / "agent_cli.py").is_file():
-                raise ValueError("integration directory must contain agent_cli.py")
+            agent_cli_module(directory)
             integration_commit = git_output(directory, "rev-parse", "HEAD").decode().strip()
             if integration_commit != prepared["integration_commit"]:
                 raise ValueError("inputs were prepared on a different integration commit")

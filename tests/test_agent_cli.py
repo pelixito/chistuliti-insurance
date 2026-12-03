@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import agent_cli
+from policy_analysis.cli import agent_cli
 from policy_analysis.citations import attach_citations
 from policy_analysis.retrieval import prepare_agent_input
 
@@ -52,8 +52,8 @@ def test_agent_cli_accepts_conditions_from_pdf_registry(monkeypatch, capsys, tmp
         ], "reason": "Проверены покрытие и исключение."},
     )
     monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
-    monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
-    monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
+    monkeypatch.setattr(agent_cli, "load_dotenv", lambda path: None)
+    monkeypatch.setattr(agent_cli, "create_model", lambda **kwargs: model)
     monkeypatch.setattr(sys, "argv", ["agent_cli", str(path)])
 
     assert agent_cli.main() == 0
@@ -68,8 +68,8 @@ def test_pdf_cli_checks_evidence_before_returning_verdict(monkeypatch, capsys, q
     pdf = EXAMPLE.with_name("demo-policy.pdf")
     model = Model(DECISION, fact_check("confirmed", includes_exclusion=False))
     monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
-    monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
-    monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
+    monkeypatch.setattr(agent_cli, "load_dotenv", lambda path: None)
+    monkeypatch.setattr(agent_cli, "create_model", lambda **kwargs: model)
     if not quote_valid:
         monkeypatch.setattr(agent_cli, "verify_quote", lambda *args: False)
     monkeypatch.setattr(sys, "argv", ["agent_cli", "--pdf", str(pdf), "hail", "Град. Ущерб выше франшизы."])
@@ -120,8 +120,8 @@ def test_parsed_pdf_cli_keeps_page_for_unnumbered_text(monkeypatch, capsys, tmp_
     path.write_text(json.dumps(policy), encoding="utf-8")
     model = Model(DECISION, fact_check("confirmed", includes_exclusion=False))
     monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
-    monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
-    monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
+    monkeypatch.setattr(agent_cli, "load_dotenv", lambda path: None)
+    monkeypatch.setattr(agent_cli, "create_model", lambda **kwargs: model)
     monkeypatch.setattr(sys, "argv", ["agent_cli", "--parsed-pdf", str(path), "hail", "Автомобиль повреждён градом."])
 
     assert agent_cli.main() == 0
@@ -135,8 +135,8 @@ def test_parsed_pdf_cli_keeps_page_for_unnumbered_text(monkeypatch, capsys, tmp_
 def test_combined_cli_uses_existing_json_and_copies_sources(monkeypatch, capsys):
     model = Model(*EXPLANATIONS, DECISION, fact_check("confirmed"))
     monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
-    monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
-    monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
+    monkeypatch.setattr(agent_cli, "load_dotenv", lambda path: None)
+    monkeypatch.setattr(agent_cli, "create_model", lambda **kwargs: model)
     monkeypatch.setattr(sys, "argv", ["agent_cli", "--explain", str(EXAMPLE)])
 
     assert agent_cli.main() == 0
@@ -192,8 +192,8 @@ def test_combined_cli_prints_errors_and_returns_one(monkeypatch, capsys, with_ex
     error = RuntimeError("PRIVATE_SECRET")
     model = Model(EXPLANATIONS[0] if with_explanation else error, error, error)
     monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
-    monkeypatch.setattr(agent_cli, "load_dotenv", lambda: None)
-    monkeypatch.setattr(agent_cli, "GigaChat", lambda **kwargs: model)
+    monkeypatch.setattr(agent_cli, "load_dotenv", lambda path: None)
+    monkeypatch.setattr(agent_cli, "create_model", lambda **kwargs: model)
     monkeypatch.setattr(sys, "argv", ["agent_cli", "--explain", str(EXAMPLE)])
 
     assert agent_cli.main() == 1

@@ -50,7 +50,7 @@ def main():
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
     if len(sys.argv) < 3:
-        print("Использование: python -m agent_compare ПРОГОН1 ПРОГОН2 [ПРОГОН3 ...]", file=sys.stderr)
+        print("Использование: python -m policy_analysis.quality.agent_compare ПРОГОН1 ПРОГОН2 [ПРОГОН3 ...]", file=sys.stderr)
         return 2
     try:
         results = compare_runs([read_run(path) for path in sys.argv[1:]])

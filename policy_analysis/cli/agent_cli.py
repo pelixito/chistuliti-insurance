@@ -9,28 +9,14 @@ from pathlib import Path
 from zlib import error as ZlibError
 
 from dotenv import load_dotenv
-from langchain_gigachat.chat_models import GigaChat
 from pypdf.errors import PyPdfError
 
-from clause_explain import explain_clauses
 from policy_analysis import clauses_for_event, extract_clauses, read_policy_pages
-from quote_verification import verify_quote
-from verdict_agent import run_agent, validate_agent_input
-
-
-CA_PATH = Path(__file__).resolve().parent / "certs" / "russian_trusted_root_ca.pem"
-
-
-def create_model(*, timeout=None):
-    return GigaChat(
-        credentials=os.environ["GIGACHAT_CREDENTIALS"],
-        scope=os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"),
-        ca_bundle_file=str(CA_PATH),
-        base_url="https://gigachat.devices.sberbank.ru/api/v1",
-        model="GigaChat",
-        temperature=0,
-        timeout=timeout,
-    )
+from policy_analysis.agent.clause_explain import explain_clauses
+from policy_analysis.agent.gigachat import create_model
+from policy_analysis.agent.quote_verification import verify_quote
+from policy_analysis.agent.verdict_agent import run_agent, validate_agent_input
+from policy_analysis.paths import GIGACHAT_CA_PATH, PROJECT_ROOT
 
 
 def run_demo(data, model):
@@ -133,17 +119,17 @@ def main():
     if combined:
         args = args[1:]
     if (pdf_mode or parsed_mode) and (len(args) != 4 or args[2] not in {"hail", "wear", "theft"} or not args[3].strip()):
-        print("Использование: python -m agent_cli {--pdf ПУТЬ.pdf|--parsed-pdf ПУТЬ.json} {hail|wear|theft} \"Факты события\"", file=sys.stderr)
+        print("Использование: python -m policy_analysis.cli.agent_cli {--pdf ПУТЬ.pdf|--parsed-pdf ПУТЬ.json} {hail|wear|theft} \"Факты события\"", file=sys.stderr)
         return 2
     if not (pdf_mode or parsed_mode) and len(args) != 1:
-        print("Использование: python -m agent_cli [--explain] ПУТЬ_К_JSON", file=sys.stderr)
+        print("Использование: python -m policy_analysis.cli.agent_cli [--explain] ПУТЬ_К_JSON", file=sys.stderr)
         return 2
-    load_dotenv()
+    load_dotenv(PROJECT_ROOT / ".env")
     if not os.getenv("GIGACHAT_CREDENTIALS"):
         print("Не задан GIGACHAT_CREDENTIALS в .env или переменных окружения.", file=sys.stderr)
         return 2
     try:
-        if not CA_PATH.is_file():
+        if not GIGACHAT_CA_PATH.is_file():
             print("Не найден файл сертификата для подключения GigaChat.", file=sys.stderr)
             return 2
         model = create_model()

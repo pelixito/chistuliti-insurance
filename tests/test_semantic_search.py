@@ -90,7 +90,16 @@ print(json.dumps({'status': 'decided', 'verdict': result, 'message': None}))
 """,
                 encoding="utf-8",
             )
-            verdict = run_k3(data, root)["verdict"]
+            legacy = run_k3(data, root)
+            package = root / "policy_analysis"
+            cli = package / "cli"
+            cli.mkdir(parents=True)
+            (package / "__init__.py").touch()
+            (cli / "__init__.py").touch()
+            (root / "agent_cli.py").rename(cli / "agent_cli.py")
+            current = run_k3(data, root)
+        self.assertEqual(current, legacy)
+        verdict = current["verdict"]
         self.assertEqual(verdict["outcome"], "denied")
         self.assertEqual(verdict["reason"], "demo")
         self.assertEqual([citation["source"]["page"] for citation in verdict["citations"]], [12, 1, 2])

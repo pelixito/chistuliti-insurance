@@ -13,7 +13,7 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8")
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 2 or args[1] not in {"hail", "wear", "theft"}:
-        print("Использование: python -m policy_cli ПУТЬ.pdf {hail|wear|theft}", file=sys.stderr)
+        print("Использование: python -m policy_analysis.cli.policy_cli ПУТЬ.pdf {hail|wear|theft}", file=sys.stderr)
         return 2
     path = Path(args[0])
     try:

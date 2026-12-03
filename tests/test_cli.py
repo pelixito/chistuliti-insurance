@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(path, event="hail"):
-    return subprocess.run([sys.executable, "-m", "policy_cli", str(path), event], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    return subprocess.run([sys.executable, "-m", "policy_analysis.cli.policy_cli", str(path), event], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
 
 
 def make_pdf(path, lines, blank_first=False):

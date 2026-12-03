@@ -9,7 +9,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from quality_eval import index_cases
+from policy_analysis.paths import PROJECT_ROOT
+
+from .quality_eval import index_cases
 
 
 def git_output(repository, *arguments):
@@ -81,9 +83,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        repository = Path(__file__).resolve().parent
         review = json.loads(args.cases.read_bytes())
-        report = prepare(review, repository, args.integration_dir.resolve(strict=True))
+        report = prepare(review, PROJECT_ROOT, args.integration_dir.resolve(strict=True))
         args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
                                encoding="utf-8")
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:

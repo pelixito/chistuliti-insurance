@@ -16,9 +16,9 @@
 
 #### Общий формат
 Они одинаковы по виду и содержанию.
-- PDF-файл: [osago-official.pdf](./osago-official.pdf)
-- Текстовый файл: [osago-official.txt](./osago-official.txt)
-- Фотографии бланка: [страница 1](./osago-official-1.jpg) · [страница 2](./osago-official-2.jpg) · [страница 3](./osago-official-3.jpg)
+- PDF-файл: [osago-official.pdf](../../corpus/osago/templates/osago-official.pdf)
+- Текстовый файл: [osago-official.txt](../../corpus/osago/templates/osago-official.txt)
+- Фотографии бланка: [страница 1](../../corpus/osago/templates/osago-official-1.jpg) · [страница 2](../../corpus/osago/templates/osago-official-2.jpg) · [страница 3](../../corpus/osago/templates/osago-official-3.jpg)
 
 
 ## Полис ДМС
@@ -39,19 +39,19 @@
 7) Круглосуточные телефоны диспетчерского центра для записи к врачу и согласования лечения.
 
 #### Первый формат
-- PDF-файл: [01-electronic-dms.pdf](./01-electronic-dms.pdf)
-- Текстовый файл: [dms1](./dms1.txt)
-- Изображение бланка: [страница](./01-electronic-dms.png)
+- PDF-файл: [01-electronic-dms.pdf](../../corpus/dms/templates/01-electronic-dms.pdf)
+- Текстовый файл: [dms1](../../corpus/dms/templates/dms1.txt)
+- Изображение бланка: [страница](../../corpus/dms/templates/01-electronic-dms.png)
 
 #### Второй формат
-- PDF-файл: [02-paper-dms.pdf](./02-paper-dms.pdf)
-- Текстовый файл: [dms2](./dms2.txt)
-- Изображение бланка: [страница](./02-paper-dms.png)
+- PDF-файл: [02-paper-dms.pdf](../../corpus/dms/templates/02-paper-dms.pdf)
+- Текстовый файл: [dms2](../../corpus/dms/templates/dms2.txt)
+- Изображение бланка: [страница](../../corpus/dms/templates/02-paper-dms.png)
 
 #### Третий формат
-- PDF-файл: [03-plastic-dms.pdf](./03-plastic-dms.pdf)
-- Текстовый файл: [dms3](./dms3.txt)
-- Изображение бланка: [страница](./03-plastic-dms.png)
+- PDF-файл: [03-plastic-dms.pdf](../../corpus/dms/templates/03-plastic-dms.pdf)
+- Текстовый файл: [dms3](../../corpus/dms/templates/dms3.txt)
+- Изображение бланка: [страница](../../corpus/dms/templates/03-plastic-dms.png)
 
 
 ## Полис КАСКО
@@ -69,6 +69,6 @@
 5) Подтверждение оформления: подпись и печать (или факсимиле / электронная подпись). К полису обычно прилагаются правила страхования, квитанция об оплате и при необходимости акт осмотра автомобиля.
 
 #### Общий формат
-- PDF-файл: [kasko.pdf](./kasko.pdf)
-- Текстовый файл: [kasko.txt](./kasko.txt)
-- Изображение бланка: [страница](./kasko.jpg)
+- PDF-файл: [kasko.pdf](../../corpus/kasko/templates/kasko.pdf)
+- Текстовый файл: [kasko.txt](../../corpus/kasko/templates/kasko.txt)
+- Изображение бланка: [страница](../../corpus/kasko/templates/kasko.jpg)

@@ -9,7 +9,7 @@ import pytest
 import jsonschema
 import pypdf
 
-from quality_eval import check_gold, compare_modes, evaluate, quote_status
+from policy_analysis.quality.quality_eval import check_gold, compare_modes, evaluate, quote_status
 
 
 SCHEMA = {
@@ -120,9 +120,8 @@ def test_cli_checks_gold_without_a_schema_or_run(tmp_path):
     sources = tmp_path / "sources.json"
     sources.write_text('{"missing": "missing.pdf"}', encoding="utf-8")
     report_path = tmp_path / "report.json"
-    script = Path(__file__).resolve().parents[1] / "quality_eval.py"
     output = subprocess.run([
-        sys.executable, str(script), "--check-gold", "--pilot", "--gold", str(gold),
+        sys.executable, "-m", "policy_analysis.quality.quality_eval", "--check-gold", "--pilot", "--gold", str(gold),
         "--sources", str(sources), "--report", str(report_path),
     ], capture_output=True)
     assert output.returncode == 1
@@ -277,8 +276,7 @@ def test_cli_with_pdf_and_report(tmp_path, wrong_pdf):
               "sources": {document_id: "policy.pdf", "missing": "missing.pdf"},
               "baseline": baseline, "audited": audited}
     report_path = tmp_path / "report.json"
-    script = Path(__file__).resolve().parents[1] / "quality_eval.py"
-    command = [sys.executable, str(script), "--pilot", "--report", str(report_path)]
+    command = [sys.executable, "-m", "policy_analysis.quality.quality_eval", "--pilot", "--report", str(report_path)]
     for label, data in inputs.items():
         path = tmp_path / f"{label}.json"
         path.write_text(json.dumps(data), encoding="utf-8")
@@ -317,8 +315,7 @@ def test_cli_compares_25_verdicts_without_auditor(tmp_path, with_pdfs):
         {"id": "22", "response": {**RESPONSE, "verdict": None}, "exclusions": [], "gaps": []},
     ])
     report_path = tmp_path / "report.json"
-    script = Path(__file__).resolve().parents[1] / "quality_eval.py"
-    command = [sys.executable, str(script), "--report", str(report_path)]
+    command = [sys.executable, "-m", "policy_analysis.quality.quality_eval", "--report", str(report_path)]
     sources = {str(i): f"policy-{i}.pdf" for i in range(5)}
     if with_pdfs:
         for i, filename in sources.items():

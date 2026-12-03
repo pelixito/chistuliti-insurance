@@ -9,6 +9,15 @@ from tempfile import TemporaryDirectory
 from .citations import attach_citations
 
 
+def agent_cli_module(directory: Path) -> str:
+    """Найти команду К3 в текущей или более ранней версии рабочей копии."""
+    if (directory / "policy_analysis" / "cli" / "agent_cli.py").is_file():
+        return "policy_analysis.cli.agent_cli"
+    if (directory / "agent_cli.py").is_file():
+        return "agent_cli"
+    raise ValueError("В указанной папке К3 не найдена команда агента.")
+
+
 def run_k3(agent_input: dict, directory: Path, python: str = sys.executable) -> dict:
     """Запустить агент в его рабочей копии и добавить проверенные цитаты."""
     if agent_input["status"] == "insufficient_evidence":
@@ -17,15 +26,14 @@ def run_k3(agent_input: dict, directory: Path, python: str = sys.executable) -> 
         raise ValueError("Ожидаются условия со статусом ready.")
 
     directory = directory.resolve()
-    if not (directory / "agent_cli.py").is_file():
-        raise ValueError("В указанной папке К3 не найден agent_cli.py.")
+    module = agent_cli_module(directory)
     payload = {key: agent_input[key] for key in ("event_id", "facts", "clauses")}
     with TemporaryDirectory() as folder:
         path = Path(folder) / "agent-input.json"
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         try:
             process = subprocess.run(
-                [python, "-m", "agent_cli", str(path)], cwd=directory,
+                [python, "-m", module, str(path)], cwd=directory,
                 encoding="utf-8", capture_output=True, timeout=180,
             )
         except subprocess.TimeoutExpired as error:

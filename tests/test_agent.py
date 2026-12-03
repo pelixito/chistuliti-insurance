@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from policy_cli import main as run_policy_cli
-from quote_verification import verify_quote
-from verdict_agent import run_agent
+from policy_analysis.cli.policy_cli import main as run_policy_cli
+from policy_analysis.agent.quote_verification import verify_quote
+from policy_analysis.agent.verdict_agent import run_agent
 
 
 CLAUSES = [

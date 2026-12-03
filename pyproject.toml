@@ -11,5 +11,5 @@ dependencies = ["pydantic>=2,<3", "pypdf>=7.2,<8"]
 [project.optional-dependencies]
 search = ["chromadb>=1.5.9,<2"]
 
-[tool.setuptools]
-packages = ["policy_analysis"]
+[tool.setuptools.packages.find]
+include = ["policy_analysis*"]

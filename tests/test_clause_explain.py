@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from clause_explain import explain_clause, explain_clauses
+from policy_analysis.agent.clause_explain import explain_clause, explain_clauses
 
 
 CLAUSE = {"kind": "exclusion", "quote": "Естественный износ не покрывается.", "source": {"page": 2, "clause_number": "3.1"}}

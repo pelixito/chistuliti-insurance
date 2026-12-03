@@ -24,7 +24,7 @@
 Чтобы подготовить входы К3, запустите команду из корня общей сборки. Точные версии PDF закреплены идентификаторами содержимого Git и доступны в истории этой ветки.
 
 ```powershell
-python prepare_k5_cases.py --integration-dir . --output k5-agent-inputs.json
+python -m policy_analysis.quality.prepare_k5_cases --integration-dir . --output k5-agent-inputs.json
 ```
 
 Файл содержит вход по каждому кейсу, найденные условия и причины, по которым условия не были найдены. Ожидаемые ответы остаются в исходном черновике. Подготовка входов не вызывает GigaChat.
@@ -32,7 +32,7 @@ python prepare_k5_cases.py --integration-dir . --output k5-agent-inputs.json
 Чтобы выполнить пробный прогон К3, используйте ту же рабочую копию общей сборки с настроенным доступом к GigaChat. Команда расходует лимит API для готовых кейсов и сохраняет по каждому сценарию ожидаемый и фактический ответ.
 
 ```powershell
-python run_k5_cases.py --integration-dir . --inputs k5-agent-inputs.json --output k5-draft-report.json
+python -m policy_analysis.quality.run_k5_cases --integration-dir . --inputs k5-agent-inputs.json --output k5-draft-report.json
 ```
 
 Этот отчёт предназначен для сверки черновика. Для D14 и D17 действует отдельный порядок итогового замера.
@@ -40,7 +40,7 @@ python run_k5_cases.py --integration-dir . --inputs k5-agent-inputs.json --outpu
 Если коллега уже выполнил запуск, попросите его передать исходный файл `k5-agent-inputs.json` и отчёт `k5-draft-report.json`. Повторную сверку можно сделать без доступа к GigaChat:
 
 ```powershell
-python run_k5_cases.py --inputs k5-agent-inputs.json --responses k5-draft-report.json --output k5-recheck.json
+python -m policy_analysis.quality.run_k5_cases --inputs k5-agent-inputs.json --responses k5-draft-report.json --output k5-recheck.json
 ```
 
 Скрипт сверит SHA-256 исходных входов, пересчитает совпадения по черновику и покажет отсутствующие ответы. Эта команда не вызывает агента.
@@ -69,7 +69,7 @@ python -m pytest --basetemp (Join-Path $env:TEMP ("chistuliti-qa-" + [guid]::New
 Для оценки сохраните ответы анализатора для двух режимов и запустите:
 
 ```powershell
-python quality_eval.py --gold gold.json --schema schema.json --sources sources.json --baseline baseline.json --audited audited.json --report report.json
+python -m policy_analysis.quality.quality_eval --gold gold.json --schema schema.json --sources sources.json --baseline baseline.json --audited audited.json --report report.json
 ```
 
 Для сверки вердиктов достаточно одного прогона. Опустите `--audited`, и отчёт покажет совпадения, ошибки по кейсам и статус порога 20 из 25. Для замера эффекта аудитора нужны оба прогона.
@@ -79,7 +79,7 @@ python quality_eval.py --gold gold.json --schema schema.json --sources sources.j
 Чтобы проверить комплектность gold до получения ответов анализатора:
 
 ```powershell
-python quality_eval.py --check-gold --gold gold.json --sources sources.json --report gold-check.json
+python -m policy_analysis.quality.quality_eval --check-gold --gold gold.json --sources sources.json --report gold-check.json
 ```
 
 Этот режим проверяет поля кейсов, уникальность их идентификаторов и наличие минимум пяти разных PDF с текстом для 25 кейсов. Код выхода 1 означает, что в отчёте перечислены проблемы. Содержание эталонной разметки подтверждает команда.

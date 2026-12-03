@@ -5,19 +5,25 @@ import base64
 import json
 import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path, PureWindowsPath
+from pathlib import PureWindowsPath
 
 from dotenv import load_dotenv
 
-from agent_cli import CA_PATH, create_model
+from policy_analysis.agent.gigachat import create_model
+from policy_analysis.agent.verdict_agent import run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
+from policy_analysis.paths import GIGACHAT_CA_PATH, PROJECT_ROOT
 from policy_analysis.retrieval import PILOT_EVENTS, prepare_agent_input, select_policy_clauses
-from verdict_agent import run_agent
 
 
-ROOT = Path(__file__).resolve().parent
-PILOT_REGISTRY = ROOT / "examples" / "pilot" / "registry.json"
+WEB_ROOT = PROJECT_ROOT / "web"
+PILOT_DIR = PROJECT_ROOT / "examples" / "pilot"
+PILOT_REGISTRY = PILOT_DIR / "registry.json"
+DEMO_PDFS = {
+    f"/examples/pilot/{name}": PILOT_DIR / name
+    for name in ("kasko-policy.pdf", "kasko-rules-v1.pdf")
+}
 MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_REQUEST_BYTES = 4 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
 STATIC_PATHS = frozenset({
@@ -26,7 +32,7 @@ STATIC_PATHS = frozenset({
     "/assets/policy.jpg", "/assets/demo-chat.jpg",
     "/assets/brand.svg", "/assets/kasko-canopy.webp", "/assets/kasko-car-lighting.webp",
     "/assets/kasko-road-background.webp", "/assets/kasko-road.webp", "/assets/policy-desk.webp",
-    "/examples/pilot/kasko-policy.pdf", "/examples/pilot/kasko-rules-v1.pdf",
+    *DEMO_PDFS,
 })
 
 
@@ -39,7 +45,7 @@ class RequestError(ValueError):
 def web_model():
     if not os.getenv("GIGACHAT_CREDENTIALS", "").strip():
         raise RequestError(503, "Добавьте GIGACHAT_CREDENTIALS в .env и перезапустите сервер.")
-    if not CA_PATH.is_file():
+    if not GIGACHAT_CA_PATH.is_file():
         raise RequestError(503, "Не найден сертификат для подключения к GigaChat.")
     return create_model(timeout=30)
 
@@ -88,7 +94,13 @@ def make_server(port=8765, *, model_factory=web_model):
         timeout = 15
 
         def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=str(ROOT), **kwargs)
+            super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
+
+        def translate_path(self, path):
+            demo_pdf = DEMO_PDFS.get(path.partition("?")[0])
+            if demo_pdf is not None:
+                return str(demo_pdf)
+            return super().translate_path(path)
 
         def send_head(self):
             path = self.path.partition("?")[0]
@@ -151,7 +163,7 @@ def main():
     parser = argparse.ArgumentParser(description="Запустить локальный страховой чат.")
     parser.add_argument("--port", type=int, default=8765)
     options = parser.parse_args()
-    load_dotenv(ROOT / ".env")
+    load_dotenv(PROJECT_ROOT / ".env")
     with make_server(options.port) as server:
         print(f"Откройте http://127.0.0.1:{server.server_port}/", flush=True)
         try:

@@ -1,4 +1,4 @@
-from quote_verification import verify_quote
+from policy_analysis.agent.quote_verification import verify_quote
 from pathlib import Path
 from pypdf import PdfReader
 
