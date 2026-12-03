@@ -151,11 +151,12 @@ def hail_policy():
     return {**payload, "facts": "Машину побило градом."}
 
 
-def test_chat_detects_event_and_continues_after_answer():
+@pytest.mark.parametrize("missing_status", ["insufficient_evidence", "insufficient evidence"])
+def test_chat_detects_event_and_continues_after_answer(missing_status):
     question = "Ущерб по предварительной оценке выше франшизы?"
     model = model_replies(
         {"event_id": "hail"},
-        {"status": "insufficient_evidence", "outcome": None, "clause_index": 0,
+        {"status": missing_status, "outcome": None, "clause_index": 0,
          "reason": "Размер ущерба неизвестен.", "question": question},
         {"status": "decided", "outcome": "payout", "clause_index": 0, "reason": "Условие выполнено."},
         {"facts": [{"clause_index": 0, "fact": "Ущерб выше франшизы.", "status": "confirmed"}],
@@ -164,17 +165,26 @@ def test_chat_detects_event_and_continues_after_answer():
     with web_client(lambda: model) as fetch:
         status, first = submit(fetch, hail_policy())
         assert status == 200
+        assert first["status"] == "insufficient_evidence"
         assert first["event_id"] == "hail" and first["verdict"] is None
         assert first["question"] == question
         status, result = submit(fetch, {**hail_policy(), "event_id": first["event_id"],
-                                       "clarifications": [{"question": question, "answer": "Да, 40 тысяч."}]})
+                                       "clarifications": [{"question": question, "answer": "40 000 рублей"}]})
     assert status == 200
     assert result["verdict"]["outcome"] == "payout"
-    assert result["verdict"]["citations"][0]["source"]["page"] == 1
+    source = result["verdict"]["citations"][0]["source"]
+    assert (source["page"], source["clause_number"]) == (1, "2.1")
     calls = model.invoke.call_args_list
     assert len(calls) == 4
-    facts = json.loads(calls[2].args[0][-1].content)["facts"]
-    assert "Машину побило градом" in facts and "Да, 40 тысяч" in facts and question in facts
+    for call in calls[2:]:
+        facts = json.loads(call.args[0][-1].content)["facts"]
+        assert "Машину побило градом" in facts and "40 000 рублей" in facts and question in facts
+    instructions, input_message = calls[3].args[0]
+    assert json.loads(input_message.content)["required_clause_indices"] == [0]
+    example_line = next(line for line in instructions.content.splitlines() if line.startswith('{"facts":'))
+    example = json.loads(example_line)
+    assert {"clause_index", "fact", "status"} <= example["facts"][0].keys()
+    assert isinstance(example["reason"], str)
 
 
 def test_ambiguous_event_asks_before_using_pdf_clauses():
