@@ -8,7 +8,6 @@ import auditor_cli
 from policy_analysis import kasko_audit
 from policy_analysis.pdf_ingestion import read_policy_pdf
 
-
 REGISTRY = Path(__file__).resolve().parents[1] / "examples" / "pilot" / "registry.json"
 
 
@@ -19,8 +18,8 @@ class FakeModel:
                 "type": "coverage_condition",
                 "title": "Угон — проверьте оба комплекта ключей",
                 "explanation": (
-                    "Полис покрывает угон. При угоне выплата может зависеть от того, "
-                    "переданы ли страховщику оба комплекта ключей."
+                    "При угоне страховщик может отказать в выплате, "
+                    "если страховщику не переданы оба комплекта ключей."
                 ),
                 "source_indices": list(source_indices),
                 "question": "Что делать, если один комплект ключей утерян?",
@@ -41,7 +40,7 @@ def test_keys_card_cites_policy_and_applicable_rules_verbatim():
     card, = result["findings"]
     assert card["type"] == "coverage_condition"
     assert card["title"] == "Угон — проверьте оба комплекта ключей"
-    assert "переданы ли страховщику оба комплекта ключей" in card["explanation"]
+    assert "если страховщику не переданы оба комплекта ключей" in card["explanation"]
     assert card["question"] == model.payload["finding"]["question"]
     coverage, exclusion = card["sources"]
     assert coverage["quote"] == (
@@ -90,6 +89,16 @@ def test_exclusion_from_unlinked_edition_rejects_card(monkeypatch):
     assert result["findings"] == []
 
 
+def test_model_cannot_add_a_guaranteed_payment_to_the_explanation():
+    model = FakeModel()
+    model.payload["finding"]["explanation"] += " В вашем случае выплата гарантирована."
+
+    result = kasko_audit.audit_kasko(REGISTRY, "kasko-policy", model)
+
+    assert result["status"] == "rejected"
+    assert result["findings"] == []
+
+
 def test_missing_registered_edition_reports_incomplete_without_model():
     model = FakeModel()
     result = kasko_audit.audit_kasko(REGISTRY, "kasko-no-rules", model)
@@ -133,7 +142,7 @@ def test_control_policy_without_applicable_exclusion_has_no_keys_card(registry_v
     assert model.messages is None
 
 
-@pytest.mark.parametrize("output", ["не JSON", '{"finding": {}}', RuntimeError("offline")])
+@pytest.mark.parametrize("output", ["не JSON", '{"finding": {}}', ["текстовый блок"], RuntimeError("offline")])
 def test_model_errors_are_distinct(output):
     class BrokenModel:
         def invoke(self, messages):

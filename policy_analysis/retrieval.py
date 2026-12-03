@@ -9,7 +9,6 @@ from .pdf_ingestion import PdfInputError
 from .registry import RegisteredDocument, load_document, load_registry
 from .rule_index import semantic_search
 
-
 _EVENTS = {
     "hail": re.compile(r"\bград(?:а|ом|у|е)?\b", re.IGNORECASE),
     "wear": re.compile(r"\bизнос\w*", re.IGNORECASE),
