@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .models import ClauseFragment, Policy
 from .pdf_ingestion import PdfInputError
-from .registry import load_document, load_registry
+from .registry import RegisteredDocument, load_document, load_registry
 from .rule_index import semantic_search
 
 
@@ -88,6 +88,62 @@ def select_policy_clauses(document: Policy, event_id: str) -> list[dict]:
     return list(_matching_clauses(document, {"document_kind": "policy"}, event_id, ()))
 
 
+def select_registered_clauses(
+    root: Path,
+    registry: dict[str, RegisteredDocument],
+    policy_id: str,
+    event_id: str,
+    *,
+    index_dir: Path | None = None,
+    search_context: str = "",
+) -> tuple[list[dict], str | None]:
+    """Вернуть условия по событию и сообщение, если связанная редакция недоступна."""
+    entry = registry.get(policy_id)
+    if entry is None or entry.kind != "policy":
+        raise ValueError(f"В реестре нет полиса {policy_id}.")
+    if set(entry.overrides) - set(entry.rules):
+        raise ValueError("Изменение пункта должно ссылаться на применимые правила.")
+
+    selected = [(policy_id, entry)]
+    for rule_id in dict.fromkeys(entry.rules):
+        rules = registry.get(rule_id)
+        if rules is None:
+            return [], f"В реестре нет применимой редакции правил {rule_id}."
+        if (rules.kind != "rules" or rules.insurer != entry.insurer
+                or rules.insurance_type != entry.insurance_type):
+            raise ValueError(f"{rule_id}: вид документа, страховщик или вид страхования не совпадает.")
+        selected.append((rule_id, rules))
+
+    query = {"hail": "град", "wear": "износ", "theft": "угон"}[event_id]
+    clauses = []
+    for name, registered in selected:
+        try:
+            document = load_document(root, registered)
+        except PdfInputError as error:
+            if registered.kind == "policy":
+                raise
+            return [], f"Редакция правил {name} недоступна: {error}"
+        source_details = {
+            "registry_id": name,
+            "document_kind": registered.kind,
+            "edition": registered.edition,
+            "source_url": str(registered.source_url) if registered.source_url else document.source_url,
+        }
+        current = list(_matching_clauses(document, source_details, event_id, entry.overrides.get(name, ())))
+        if current and index_dir is not None:
+            matches = semantic_search(
+                index_dir, f"{query} {search_context}", registry_ids=[name], limit=20
+            )
+            ranks = {
+                (item["source"]["page"], item["text"]): rank
+                for rank, item in enumerate(matches)
+                if item["source"]["document_id"] == document.document_id
+            }
+            current.sort(key=lambda clause: ranks.get((clause["source"]["page"], clause["quote"]), 20))
+        clauses.extend(current)
+    return clauses, None
+
+
 def prepare_agent_input(
     registry_path: Path, policy_id: str, event_id: str, facts: str, *, index_dir: Path | None = None
 ) -> dict:
@@ -98,62 +154,15 @@ def prepare_agent_input(
         raise ValueError("Нужно передать факты события.")
 
     registry = load_registry(registry_path)
-    entry = registry.get(policy_id)
-    if entry is None or entry.kind != "policy":
-        raise ValueError(f"В реестре нет полиса {policy_id}.")
-    if set(entry.overrides) - set(entry.rules):
-        raise ValueError("Изменение пункта должно ссылаться на применимые правила.")
-
-    result = {"event_id": event_id, "facts": facts, "clauses": []}
-    selected = [(policy_id, entry)]
-    for rule_id in dict.fromkeys(entry.rules):
-        rules = registry.get(rule_id)
-        if rules is None:
-            return {
-                **result,
-                "status": "insufficient_evidence",
-                "message": f"В реестре нет применимой редакции правил {rule_id}.",
-            }
-        if (rules.kind != "rules" or rules.insurer != entry.insurer
-                or rules.insurance_type != entry.insurance_type):
-            raise ValueError(f"{rule_id}: вид документа, страховщик или вид страхования не совпадает.")
-        selected.append((rule_id, rules))
-
-    query = {"hail": "град", "wear": "износ", "theft": "угон"}[event_id]
-    clauses = []
-    for name, registered in selected:
-        try:
-            document = load_document(registry_path.parent, registered)
-        except PdfInputError as error:
-            if registered.kind == "policy":
-                raise
-            return {
-                **result,
-                "status": "insufficient_evidence",
-                "message": f"Редакция правил {name} недоступна: {error}",
-            }
-        source_details = {
-            "registry_id": name,
-            "document_kind": registered.kind,
-            "edition": registered.edition,
-            "source_url": str(registered.source_url) if registered.source_url else document.source_url,
-        }
-        current = list(_matching_clauses(document, source_details, event_id, entry.overrides.get(name, ())))
-        if current and index_dir is not None:
-            matches = semantic_search(
-                index_dir, f"{query} {facts}", registry_ids=[name], limit=20
-            )
-            ranks = {
-                (item["source"]["page"], item["text"]): rank
-                for rank, item in enumerate(matches)
-                if item["source"]["document_id"] == document.document_id
-            }
-            current.sort(key=lambda clause: ranks.get((clause["source"]["page"], clause["quote"]), 20))
-        clauses.extend(current)
+    clauses, message = select_registered_clauses(
+        registry_path.parent, registry, policy_id, event_id, index_dir=index_dir, search_context=facts
+    )
     if not clauses:
-        return {
-            **result,
-            "status": "insufficient_evidence",
-            "message": "В выбранных документах не найдены условия для этого учебного события.",
-        }
-    return {**result, "status": "ready", "message": None, "clauses": clauses}
+        message = message or "В выбранных документах не найдены условия для этого учебного события."
+    return {
+        "event_id": event_id,
+        "facts": facts,
+        "clauses": clauses,
+        "status": "ready" if clauses else "insufficient_evidence",
+        "message": message,
+    }
