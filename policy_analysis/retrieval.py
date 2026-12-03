@@ -28,8 +28,8 @@ _COVERAGE = re.compile(
 _MIXED_TITLE = re.compile(r"^[^\r\n]+\bи исключения\s*\r?\n", re.IGNORECASE)
 _THEFT_DEFINITION = re.compile(r"^хищением\s+призна[её]тся\b", re.IGNORECASE)
 _THEFT_SCHEDULE = re.compile(
-    r"(?m)^Покрытие и премия\s*\r?\n"
-    r"[^\S\r\n]*(?:Ущерб\s+и\s+)?Хищение\s*:\s*[1-9][\d\s]*\s*руб\.",
+    r"(?m)^Покрытие\s+и\s+премия\s+"
+    r"(?:Ущерб\s+и\s+)?Хищение\s*:\s*[1-9][\d\s]*\s*руб\.",
     re.IGNORECASE,
 )
 _MONEY = {

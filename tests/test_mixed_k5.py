@@ -1,5 +1,8 @@
 import json
+import re
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from policy_analysis.clause_references import extract_clause_fragments
@@ -26,15 +29,30 @@ def test_mixed_section_keeps_event_specific_label(event, kind, quote):
     )] == [(kind, quote)]
 
 
-def test_rgs_02_quotes_theft_sentence_from_clause_two(tmp_path):
+@pytest.mark.parametrize("separator", [" ", "\n"], ids=["inline", "line-break"])
+def test_rgs_02_quotes_theft_sentence_from_clause_two(tmp_path, separator):
     pdf = Path(__file__).resolve().parents[1] / "kasko/filled/kasko-rosgosstrakh.pdf"
+    document = read_policy_pdf(pdf)
+    first_page, *other_pages = document.pages
+    page_text, replacements = re.subn(
+        r"(Покрытие\s+и\s+премия)\s+(?=Ущерб\s+и\s+хищение:)",
+        lambda match: match[1] + separator,
+        first_page.text,
+    )
+    assert replacements == 1
+    pages = (replace(first_page, text=page_text), *other_pages)
+    document = replace(
+        document, pages=pages,
+        clause_fragments=extract_clause_fragments(pages, document.document_id),
+    )
     registry = tmp_path / "registry.json"
     registry.write_text(json.dumps({"filled-rgs": {
         "source": str(pdf), "insurer": "Росгосстрах", "insurance_type": "kasko",
         "kind": "policy", "edition": "Учебный образец «Простые правила»",
     }}), encoding="utf-8")
 
-    result = prepare_agent_input(registry, "filled-rgs", "theft", "Угон подтверждён.")
+    with patch("policy_analysis.registry.read_policy_pdf", return_value=document):
+        result = prepare_agent_input(registry, "filled-rgs", "theft", "Угон подтверждён.")
 
     assert result["status"] == "ready"
     coverage = [clause for clause in result["clauses"] if clause["kind"] == "coverage"]
@@ -44,8 +62,12 @@ def test_rgs_02_quotes_theft_sentence_from_clause_two(tmp_path):
     clause = coverage[0]
     assert clause["source"]["page"] == 1
     assert clause["source"]["clause_number"] == "2"
-    assert clause["quote"] in read_policy_pdf(pdf).pages[0].text
-    assert any("Ущерб и хищение:" in evidence["quote"] for evidence in clause["supporting_quotes"])
+    assert clause["quote"] in document.pages[0].text
+    assert any(
+        evidence["quote"].startswith(f"Покрытие и премия{separator}Ущерб и хищение:")
+        and evidence["quote"] in page_text
+        for evidence in clause["supporting_quotes"]
+    )
 
 
 def test_theft_definition_alone_does_not_create_coverage():
