@@ -21,7 +21,7 @@ from verdict_agent import run_agent, validate_agent_input
 CA_PATH = Path(__file__).resolve().parent / "certs" / "russian_trusted_root_ca.pem"
 
 
-def create_model(*, timeout=None):
+def create_model(*, timeout=None, max_retries=None):
     return GigaChat(
         credentials=os.environ["GIGACHAT_CREDENTIALS"],
         scope=os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"),
@@ -30,6 +30,7 @@ def create_model(*, timeout=None):
         model="GigaChat",
         temperature=0,
         timeout=timeout,
+        max_retries=max_retries,
     )
 
 

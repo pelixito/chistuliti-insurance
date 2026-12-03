@@ -26,8 +26,9 @@ const documentPreview = byId("document-preview");
 const suggestions = byId("suggestions");
 const composer = byId("composer");
 const question = byId("question");
-const eventPicker = byId("event-picker");
-const insuranceEvent = byId("insurance-event");
+const analysisActions = byId("analysis-actions");
+const retryAnalysis = byId("retry-analysis");
+const newAnalysis = byId("new-analysis");
 const sendButton = byId("send");
 const privacyText = byId("privacy-text");
 const chatScroll = byId("chat-scroll");
@@ -45,6 +46,9 @@ const connectedMode = location.protocol !== "file:";
 const activeRequests = new Set();
 const offlineDemoGreeting = "Открыт учебный пример КАСКО. Спросите о покрытии, исключениях или о том, что будет при ДТП.";
 const offlinePdfGreeting = "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF. Разбор загруженных документов пока не подключён.";
+const previousGreetings = [offlineDemoGreeting, offlinePdfGreeting,
+  "Полис добавлен. Выберите событие и опишите, что произошло.",
+  "Открыт учебный полис КАСКО для проверки угона. Попробуйте пример ниже или опишите обстоятельства угона."];
 const chats = new Map([[demo.id, demo]]);
 const openFolders = new Set([demo.category]);
 const pendingFolders = new Set();
@@ -357,9 +361,9 @@ function updateChatHeader() {
 
 function greeting(chat) {
   if (chat.file) {
-    return connectedMode ? "Полис добавлен. Выберите событие и опишите, что произошло." : offlinePdfGreeting;
+    return connectedMode ? "Полис добавлен. Опишите, что произошло с автомобилем." : offlinePdfGreeting;
   }
-  return connectedMode ? "Открыт учебный полис КАСКО для проверки угона. Попробуйте пример ниже или опишите обстоятельства угона." : offlineDemoGreeting;
+  return connectedMode ? "Открыт учебный полис КАСКО. Опишите, что произошло с автомобилем." : offlineDemoGreeting;
 }
 
 function activate(chat) {
@@ -377,7 +381,7 @@ function activate(chat) {
   updateChatHeader();
   fileError.hidden = true;
   question.value = "";
-  insuranceEvent.value = "";
+  question.setCustomValidity("");
   renderChat();
   updateComposer();
   return renderFolders().get(chat?.id);
@@ -411,7 +415,7 @@ function renderChat() {
       avatar.append(icon("shield"));
       row.append(avatar);
     }
-    const text = connectedMode && message === history[0] && [offlineDemoGreeting, offlinePdfGreeting].includes(message.text)
+    const text = connectedMode && message === history[0] && previousGreetings.includes(message.text)
       ? greeting(chat)
       : message.text;
     const bubble = create("div", text, "bubble");
@@ -433,22 +437,18 @@ function renderChat() {
     messages.append(row);
   }
   chatScroll.scrollTop = displayed.length ? chatScroll.scrollHeight : 0;
-  suggestions.hidden = !demoChat;
+  suggestions.hidden = !demoChat || connectedMode;
   for (const button of suggestions.querySelectorAll("button")) {
-    button.hidden = Boolean(button.dataset.event) !== connectedMode;
     button.disabled = busy;
   }
   composer.hidden = !canSend;
-  eventPicker.hidden = !canSend || !connectedMode;
-  for (const option of insuranceEvent.options) {
-    option.hidden = demoChat && option.value !== "theft";
-  }
-  if (connectedMode && demoChat) insuranceEvent.value = "theft";
-  insuranceEvent.required = canSend && connectedMode;
-  insuranceEvent.disabled = busy;
+  analysisActions.hidden = !connectedMode || busy || !(chat?.pendingAnalysis || chat?.retryAnalysis);
+  retryAnalysis.hidden = !chat?.retryAnalysis;
   sendButton.disabled = busy;
-  question.placeholder = connectedMode ? "Опишите, что произошло…" : "Задайте вопрос о полисе…";
-  question.setAttribute("aria-label", connectedMode ? "Описание события" : "Вопрос о полисе");
+  question.placeholder = connectedMode
+    ? (chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : "Опишите, что произошло…")
+    : "Задайте вопрос о полисе…";
+  question.setAttribute("aria-label", question.placeholder);
   privacyText.textContent = canSend && connectedMode
     ? "Описание события и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
     : "Файлы хранятся в браузере.";
@@ -478,8 +478,11 @@ function encodePdf(file) {
 
 function assistantReply(result) {
   if (!result.verdict) {
+    if (result.question) {
+      return { role: "assistant", text: [result.message, result.question].filter(Boolean).join("\n") };
+    }
     const heading = result.status === "insufficient_evidence" ? "Недостаточно данных\n" : "";
-    return { role: "assistant", text: heading + result.message };
+    return { role: "assistant", text: heading + result.message, retryable: result.retryable === true };
   }
   const verdict = result.verdict;
   const heading = verdict.outcome === "payout" ? "Выплата" : "Отказ";
@@ -493,9 +496,20 @@ async function sendQuestion(text) {
   const chat = currentChat;
   const cleaned = text.trim();
   if (!cleaned || activeRequests.has(chat?.id) || !(chat?.practice || (connectedMode && chat?.file))) return;
-  const file = chat.file;
-  const eventId = insuranceEvent.value;
-  if (connectedMode && !eventId) return;
+  const pending = chat.pendingAnalysis;
+  const input = pending ? {
+    ...pending.input,
+    clarifications: [...(pending.input.clarifications || []), { question: pending.question, answer: cleaned }],
+  } : { facts: cleaned };
+  const length = (input.clarifications || []).reduce(
+    (total, turn) => total + Array.from(turn.question).length + Array.from(turn.answer).length,
+    Array.from(input.facts).length,
+  );
+  if (connectedMode && length > 4000) {
+    question.setCustomValidity("Описание и уточнения слишком длинные. Сократите ответ или начните новый случай.");
+    question.reportValidity();
+    return;
+  }
 
   chat.messages.push({ role: "user", text: cleaned });
   question.value = "";
@@ -506,13 +520,20 @@ async function sendQuestion(text) {
     renderChat();
     return;
   }
+  delete chat.pendingAnalysis;
+  await requestAnalysis(chat, input);
+}
 
+async function requestAnalysis(chat, input) {
+  const file = chat.file;
+  const history = chat.messages;
   activeRequests.add(chat.id);
+  chat.retryAnalysis = input;
   void save("policies", chat);
   renderChat();
-  let answer;
+  let result;
   try {
-    const payload = { event_id: eventId, facts: cleaned };
+    const payload = { ...input };
     if (file) {
       payload.filename = chat.fileName;
       payload.pdf_base64 = await encodePdf(file);
@@ -521,14 +542,19 @@ async function sendQuestion(text) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(45000),
     });
-    answer = assistantReply(await response.json());
+    result = await response.json();
   } catch {
-    answer = { role: "assistant", text: "Не удалось получить ответ. Проверьте, запущен ли локальный сервер, и повторите запрос." };
+    result = { status: "error", retryable: true, message: "Связь прервалась или сервер не успел ответить. Повторите проверку." };
   }
   activeRequests.delete(chat.id);
-  if (chat.file === file) {
-    chat.messages.push(answer);
+  if (chat.file === file && chat.messages === history) {
+    const eventInput = result.event_id ? { ...input, event_id: result.event_id } : input;
+    delete chat.retryAnalysis;
+    if (result.question) chat.pendingAnalysis = { input: eventInput, question: result.question };
+    if (result.retryable) chat.retryAnalysis = eventInput;
+    history.push(assistantReply(result));
     void save("policies", chat);
   }
   if (currentChat?.id === chat.id) renderChat();
@@ -539,7 +565,10 @@ function updateComposer() {
   if (question.scrollHeight > 40) question.style.height = Math.min(question.scrollHeight, 120) + "px";
 }
 
-question.addEventListener("input", updateComposer);
+question.addEventListener("input", () => {
+  question.setCustomValidity("");
+  updateComposer();
+});
 question.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -553,18 +582,35 @@ composer.addEventListener("submit", (event) => {
 suggestions.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-question]");
   if (!button) return;
-  if (connectedMode) insuranceEvent.value = button.dataset.event;
   void sendQuestion(button.dataset.question);
+});
+retryAnalysis.addEventListener("click", () => {
+  const chat = currentChat;
+  if (!chat?.retryAnalysis || activeRequests.has(chat.id)) return;
+  if (chat.messages.at(-1)?.retryable) chat.messages.pop();
+  void requestAnalysis(chat, chat.retryAnalysis);
+});
+newAnalysis.addEventListener("click", () => {
+  const chat = currentChat;
+  if (!chat || activeRequests.has(chat.id)) return;
+  delete chat.pendingAnalysis;
+  delete chat.retryAnalysis;
+  question.setCustomValidity("");
+  void save("policies", chat);
+  renderChat();
+  question.focus();
 });
 tryDemo.addEventListener("click", () => {
   const chat = currentChat ?? chats.get(demo.id);
   if (!chat.practice) {
     chat.practice = true;
     delete chat.messages;
+    delete chat.pendingAnalysis;
+    delete chat.retryAnalysis;
   }
   activate(chat);
   if (chat.id !== demo.id) void save("policies", chat);
-  suggestions.querySelector("button:not([hidden])").focus();
+  (connectedMode ? question : suggestions.querySelector("button")).focus();
 });
 
 async function prepareFile(file) {
@@ -631,6 +677,8 @@ byId("category-form").addEventListener("submit", (event) => {
   chat.fileName = pendingFile.name;
   chat.practice = false;
   delete chat.messages;
+  delete chat.pendingAnalysis;
+  delete chat.retryAnalysis;
   chats.set(chat.id, chat);
   void save("policies", chat);
   categoryDialog.close();

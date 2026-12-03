@@ -7,8 +7,11 @@ from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx
 import pytest
+from gigachat.exceptions import AuthenticationError, RateLimitError
 
+import web_server
 from web_server import make_server
 
 
@@ -132,3 +135,126 @@ def test_model_error_returns_readable_message_without_service_details():
     assert result["verdict"] is None
     assert "GigaChat" in result["message"]
     assert "service details" not in result["message"]
+    assert model.invoke.call_count == 1
+
+
+def model_replies(*replies):
+    return Mock(invoke=Mock(side_effect=[
+        reply if isinstance(reply, Exception) else SimpleNamespace(content=json.dumps(reply))
+        for reply in replies
+    ]))
+
+
+def hail_policy():
+    payload = uploaded_policy("hail")
+    payload.pop("event_id")
+    return {**payload, "facts": "Машину побило градом."}
+
+
+def test_chat_detects_event_and_continues_after_answer():
+    question = "Ущерб по предварительной оценке выше франшизы?"
+    model = model_replies(
+        {"event_id": "hail"},
+        {"status": "insufficient_evidence", "outcome": None, "clause_index": 0,
+         "reason": "Размер ущерба неизвестен.", "question": question},
+        {"status": "decided", "outcome": "payout", "clause_index": 0, "reason": "Условие выполнено."},
+        {"facts": [{"clause_index": 0, "fact": "Ущерб выше франшизы.", "status": "confirmed"}],
+         "reason": "Проверено."},
+    )
+    with web_client(lambda: model) as fetch:
+        status, first = submit(fetch, hail_policy())
+        assert status == 200
+        assert first["event_id"] == "hail" and first["verdict"] is None
+        assert first["question"] == question
+        status, result = submit(fetch, {**hail_policy(), "event_id": first["event_id"],
+                                       "clarifications": [{"question": question, "answer": "Да, 40 тысяч."}]})
+    assert status == 200
+    assert result["verdict"]["outcome"] == "payout"
+    assert result["verdict"]["citations"][0]["source"]["page"] == 1
+    calls = model.invoke.call_args_list
+    assert len(calls) == 4
+    facts = json.loads(calls[2].args[0][-1].content)["facts"]
+    assert "Машину побило градом" in facts and "Да, 40 тысяч" in facts and question in facts
+
+
+def test_ambiguous_event_asks_before_using_pdf_clauses():
+    model = model_replies({"event_id": "unclear"}, {"event_id": "unsupported"})
+    with web_client(lambda: model) as fetch:
+        initial = {**hail_policy(), "facts": "Что-то случилось с машиной."}
+        status, result = submit(fetch, initial)
+        assert status == 200
+        assert result["status"] == "insufficient_evidence" and result["verdict"] is None
+        assert result["question"].endswith("?")
+        assert model.invoke.call_count == 1
+        status, result = submit(fetch, {**initial, "clarifications": [
+            {"question": result["question"], "answer": "Пожар в гараже."},
+        ]})
+    assert status == 200 and result["verdict"] is None and "question" not in result
+    assert "пока недоступна" in result["message"]
+    facts = model.invoke.call_args.args[0][-1].content
+    assert "Что-то случилось с машиной" in facts and "Пожар в гараже" in facts
+
+
+def test_unknown_fact_in_second_step_yields_question_without_payout():
+    question = "Есть ли предварительная оценка ущерба?"
+    model = model_replies(
+        {"status": "decided", "outcome": "payout", "clause_index": 0, "reason": "Град покрывается."},
+        {"facts": [{"clause_index": 0, "fact": "Размер ущерба неизвестен.", "status": "unknown",
+                    "question": question}], "reason": "Уточнить размер ущерба."},
+    )
+    with web_client(lambda: model) as fetch:
+        status, result = submit(fetch, {**hail_policy(), "event_id": "hail"})
+    assert status == 200 and result["verdict"] is None
+    assert result["question"] == question
+
+
+def test_only_failed_model_step_is_retried(monkeypatch):
+    pause = Mock()
+    monkeypatch.setattr(web_server, "sleep", pause)
+    model = model_replies(
+        {"status": "decided", "outcome": "denied", "clause_index": 1, "reason": "Применимо исключение."},
+        httpx.ReadTimeout("temporary error"),
+        {"facts": [{"clause_index": i, "fact": "Проверено.", "status": "confirmed"} for i in range(2)],
+         "reason": "Проверено."},
+    )
+    with web_client(lambda: model) as fetch:
+        status, result = submit(fetch, DEMO_REQUEST)
+    assert status == 200 and result["verdict"]["outcome"] == "denied"
+    calls = model.invoke.call_args_list
+    assert len(calls) == 3 and calls[1] == calls[2] and calls[0] != calls[1]
+    pause.assert_called_once_with(1)
+
+
+def test_exhausted_transient_error_offers_manual_retry(monkeypatch):
+    pause = Mock()
+    monkeypatch.setattr(web_server, "sleep", pause)
+    model = model_replies(*(httpx.ConnectError("private error") for _ in range(3)))
+    with web_client(lambda: model) as fetch:
+        status, result = submit(fetch, hail_policy())
+    assert status == 502 and result["retryable"] is True
+    assert result["verdict"] is None and "private error" not in result["message"]
+    assert model.invoke.call_count == 3
+    assert [call.args[0] for call in pause.call_args_list] == [1, 2]
+
+
+def test_authentication_error_is_not_retried(monkeypatch):
+    pause = Mock()
+    monkeypatch.setattr(web_server, "sleep", pause)
+    model = model_replies(AuthenticationError("https://example.test/", 401, b"private", None))
+    status = web_server.analyze(hail_policy(), lambda: model)
+    assert status["status"] == "error" and "retryable" not in status
+    assert model.invoke.call_count == 1
+    pause.assert_not_called()
+
+
+def test_rate_limit_respects_retry_after_and_stops_at_deadline(monkeypatch):
+    pause = Mock()
+    monkeypatch.setattr(web_server, "sleep", pause)
+    model = model_replies(
+        RateLimitError("https://example.test/", 429, None, httpx.Headers({"Retry-After": "3"})),
+        RateLimitError("https://example.test/", 429, None, httpx.Headers({"Retry-After": "60"})),
+    )
+    result = web_server.analyze(hail_policy(), lambda: model)
+    assert result["status"] == "error" and result["retryable"] is True
+    assert model.invoke.call_count == 2
+    pause.assert_called_once_with(3)

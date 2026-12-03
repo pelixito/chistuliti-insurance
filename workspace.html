@@ -7,7 +7,7 @@
   <meta name="description" content="Чат для разбора страховых полисов">
   <title>Мои полисы · Страховой разбор</title>
   <link rel="stylesheet" href="styles.css">
-  <script src="app.js?v=4" defer></script>
+  <script src="app.js?v=5" defer></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -93,16 +93,10 @@
             <button type="button" data-question="Что покрывает полис?"><svg><use href="#sparkle"/></svg>Что покрывает полис?</button>
             <button type="button" data-question="Какие есть исключения?"><svg><use href="#warning"/></svg>Какие есть исключения?</button>
             <button type="button" data-question="Что если я попаду в ДТП?"><svg><use href="#question-icon"/></svg>Что если я попаду в ДТП?</button>
-            <button type="button" data-event="theft" data-question="Автомобиль угнали. Оба комплекта ключей не переданы."><svg><use href="#question-icon"/></svg>Проверить пример угона</button>
           </div>
-          <div class="event-picker" id="event-picker" hidden>
-            <label for="insurance-event">Событие</label>
-            <select id="insurance-event" form="composer">
-              <option value="">Выберите событие</option>
-              <option value="hail">Град</option>
-              <option value="wear">Износ</option>
-              <option value="theft">Угон</option>
-            </select>
+          <div class="suggestions" id="analysis-actions" hidden>
+            <button type="button" id="retry-analysis" hidden>Повторить проверку</button>
+            <button type="button" id="new-analysis">Начать новый случай</button>
           </div>
           <form class="composer" id="composer" hidden>
             <textarea id="question" rows="1" maxlength="4000" placeholder="Задайте вопрос о полисе…" aria-label="Вопрос о полисе" required></textarea>
