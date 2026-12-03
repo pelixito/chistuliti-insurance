@@ -17,8 +17,9 @@ from policy_analysis import clauses_for_event, extract_clauses, read_policy_page
 from quote_verification import verify_quote
 from verdict_agent import run_agent, validate_agent_input
 
-
 CA_PATH = Path(__file__).resolve().parent / "certs" / "russian_trusted_root_ca.pem"
+DEFAULT_GIGACHAT_BASE_URL = "https://api.giga.chat/v1"
+DEFAULT_GIGACHAT_MODEL = "GigaChat-2-Pro"
 
 
 def create_model(*, timeout=None, max_retries=None):
@@ -26,8 +27,8 @@ def create_model(*, timeout=None, max_retries=None):
         credentials=os.environ["GIGACHAT_CREDENTIALS"],
         scope=os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"),
         ca_bundle_file=str(CA_PATH),
-        base_url="https://gigachat.devices.sberbank.ru/api/v1",
-        model="GigaChat",
+        base_url=os.getenv("GIGACHAT_BASE_URL", "").strip() or DEFAULT_GIGACHAT_BASE_URL,
+        model=os.getenv("GIGACHAT_MODEL", "").strip() or DEFAULT_GIGACHAT_MODEL,
         temperature=0,
         timeout=timeout,
         max_retries=max_retries,
