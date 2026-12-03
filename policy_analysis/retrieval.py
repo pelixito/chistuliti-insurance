@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .clause_references import _SENTENCE_BREAK
-from .models import ClauseFragment, Policy
+from .models import ClauseFragment, Policy, SourceReference
 from .pdf_ingestion import PdfInputError
 from .registry import RegisteredDocument, load_document, load_registry
 from .rule_index import semantic_search
@@ -24,6 +24,13 @@ _EXCLUSION = re.compile(
 _COVERAGE = re.compile(
     r"\b(?:покрыва(?:ется|ются)|входит\s+в\s+покрытие|застрахован\w*\s+от"
     r"|страховым\s+случаем\s+является)\b", re.IGNORECASE,
+)
+_MIXED_TITLE = re.compile(r"^[^\r\n]+\bи исключения\s*\r?\n", re.IGNORECASE)
+_THEFT_DEFINITION = re.compile(r"^хищением\s+призна[её]тся\b", re.IGNORECASE)
+_THEFT_SCHEDULE = re.compile(
+    r"(?m)^Покрытие и премия\s*\r?\n"
+    r"[^\S\r\n]*(?:Ущерб\s+и\s+)?Хищение\s*:\s*[1-9][\d\s]*\s*руб\.",
+    re.IGNORECASE,
 )
 _MONEY = {
     "limit_rub": re.compile(r"\bлимит(?:\s+выплаты)?\s*[:—–-]?\s*(\d[\d\s]*)\s*(?:руб|₽)", re.IGNORECASE),
@@ -57,6 +64,16 @@ def _matching_clauses(
         if fragment.source.clause_number not in overridden:
             groups[fragment.section_id or -index].append(fragment)
 
+    theft_schedule = None
+    if event == "theft" and entry.kind == "policy":
+        for page in document.pages:
+            if match := _THEFT_SCHEDULE.search(page.text):
+                theft_schedule = ClauseFragment(
+                    text=match[0],
+                    source=SourceReference(document.document_id, page.page_number, None),
+                )
+                break
+
     for fragments in groups.values():
         group_text = "\n".join(fragment.text for fragment in fragments)
         if not _EVENTS[event].search(group_text):
@@ -64,32 +81,39 @@ def _matching_clauses(
         other_events = any(rx.search(group_text) for key, rx in _EVENTS.items() if key != event)
         for original in fragments:
             text = original.text
-            sentences = _SENTENCE_BREAK.split(text) if other_events else [text]
+            title = _MIXED_TITLE.match(text) if original.source.clause_number else None
+            if title or other_events:
+                body = text[title.end():] if title else text
+                sentences = (part for part in _SENTENCE_BREAK.split(body) if _EVENTS[event].search(part))
+            else:
+                sentences = [text]
             for sentence in sentences:
-                if other_events and not _EVENTS[event].search(sentence):
-                    continue
                 fragment = original if sentence == text else replace(original, text=sentence)
+                defines_covered_theft = theft_schedule is not None and _THEFT_DEFINITION.match(sentence)
                 if _EXCLUSION.search(fragment.text):
                     kind = "exclusion"
-                elif _COVERAGE.search(fragment.text):
+                elif _COVERAGE.search(fragment.text) or defines_covered_theft:
                     kind = "coverage"
                 else:
                     continue
 
                 # Суммы берутся из пункта. При нескольких разных значениях оставляем null.
-                money_text = fragment.text if other_events else group_text
+                money_text = fragment.text if title or other_events else group_text
                 amounts = {}
                 for key, pattern in _MONEY.items():
                     found = {int("".join(value.split())) for value in pattern.findall(money_text)}
                     amounts[key] = found.pop() if len(found) == 1 else None
 
+                supporting_quotes = [
+                    _quote(part, document, name, entry) for part in fragments if part is not original
+                ]
+                if defines_covered_theft and kind == "coverage":
+                    supporting_quotes.append(_quote(theft_schedule, document, name, entry))
                 yield {
                     "kind": kind,
                     **_quote(fragment, document, name, entry),
                     **amounts,
-                    "supporting_quotes": [
-                        _quote(part, document, name, entry) for part in fragments if part is not original
-                    ],
+                    "supporting_quotes": supporting_quotes,
                 }
 
 
