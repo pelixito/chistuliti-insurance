@@ -5,14 +5,17 @@ import json
 import os
 import re
 from hashlib import sha256
+from inspect import getsource
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from . import semantic_features
 from .registry import load_document, load_registry
 from .semantic_features import embed
 
 _INDEX_VERSION = 1
 _SNAPSHOT_FILE = "active-corpus.json"
+_EMBEDDING_FINGERPRINT = sha256(getsource(semantic_features).encode("utf-8")).hexdigest()
 
 
 def _client(directory: Path):
@@ -35,8 +38,6 @@ def build_index(registry_path: Path, directory: Path) -> dict:
         name: [entry.model_dump(mode="json"), documents[name].document_id]
         for name, entry in registry.items()
     }
-    digest = sha256(json.dumps(fingerprint, sort_keys=True).encode()).hexdigest()[:24]
-    collection_name = f"insurance-v{_INDEX_VERSION}-{digest}"
     records = []
     for name, document in documents.items():
         entry = registry[name]
@@ -64,6 +65,9 @@ def build_index(registry_path: Path, directory: Path) -> dict:
 
     if not records:
         raise ValueError("В документах не найдено фрагментов для индекса.")
+    build_input = [fingerprint, records, _EMBEDDING_FINGERPRINT]
+    digest = sha256(json.dumps(build_input, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+    collection_name = f"insurance-v{_INDEX_VERSION}-{digest}"
     with _client(directory) as client:
         collection = client.get_or_create_collection(
             name=collection_name, embedding_function=None,
@@ -80,7 +84,10 @@ def build_index(registry_path: Path, directory: Path) -> dict:
             if collection.count() != len(records):
                 raise ValueError("ChromaDB записала не все фрагменты.")
 
-    snapshot = {"collection": collection_name, "documents": len(documents), "fragments": len(records)}
+    snapshot = {
+        "collection": collection_name, "documents": len(documents), "fragments": len(records),
+        "embedding_fingerprint": _EMBEDDING_FINGERPRINT,
+    }
     with NamedTemporaryFile(
         "w", encoding="utf-8", dir=directory, prefix=".corpus-", delete=False
     ) as temp:
@@ -105,6 +112,8 @@ def semantic_search(
         snapshot = json.loads((directory / _SNAPSHOT_FILE).read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise ValueError("Индекс не найден. Сначала выполните команду build.") from error
+    if snapshot.get("embedding_fingerprint") != _EMBEDDING_FINGERPRINT:
+        raise ValueError("Векторизация изменилась. Пересоберите индекс командой build.")
     filters = []
     if insurance_type is not None:
         filters.append({"insurance_type": insurance_type})
