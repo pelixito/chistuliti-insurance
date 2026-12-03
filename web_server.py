@@ -24,6 +24,8 @@ STATIC_PATHS = frozenset({
     "/index.html", "/workspace.html", "/draft.html",
     "/styles.css", "/home.css", "/draft.css", "/app.js", "/home.js", "/draft.js",
     "/assets/policy.jpg", "/assets/demo-chat.jpg",
+    "/assets/brand.svg", "/assets/kasko-canopy.webp", "/assets/kasko-car-lighting.webp",
+    "/assets/kasko-road-background.webp", "/assets/kasko-road.webp", "/assets/policy-desk.webp",
     "/examples/pilot/kasko-policy.pdf", "/examples/pilot/kasko-rules-v1.pdf",
 })
 

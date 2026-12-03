@@ -29,7 +29,13 @@ def prepare(review, repository, integration):
             commit = source["commit"]
             if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
                 raise ValueError(f"{identifier}: expected a Git commit hash")
-            pdf = git_output(repository, "show", f"{commit}:{source['path']}")
+            blob = source.get("blob")
+            if blob is None:
+                pdf = git_output(repository, "show", f"{commit}:{source['path']}")
+            else:
+                if not isinstance(blob, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", blob):
+                    raise ValueError(f"{identifier}: expected a Git blob hash")
+                pdf = git_output(repository, "cat-file", "blob", blob)
             filename = f"{identifier}.pdf"
             (folder / filename).write_bytes(pdf)
             registry[identifier] = {

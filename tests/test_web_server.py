@@ -62,6 +62,8 @@ def test_site_and_demo_verdict_with_real_pdf_citations():
     with web_client(lambda: model) as fetch:
         assert fetch("GET", "/")[0] == 200
         assert fetch("GET", "/workspace.html")[0] == 200
+        assert fetch("GET", "/assets/brand.svg")[0] == 200
+        assert fetch("GET", "/assets/kasko-road-background.webp")[0] == 200
         assert fetch("GET", "/examples/pilot/kasko-rules-v1.pdf")[0] == 200
         status, result = submit(fetch, DEMO_REQUEST)
         assert fetch("GET", "/.env")[0] == 404
