@@ -8,7 +8,7 @@
   <title>Мои полисы · Страховой разбор</title>
   <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
-  <script src="app.js?v=4" defer></script>
+  <script src="app.js?v=6" defer></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -86,17 +86,12 @@
 
       <footer class="chat-footer">
         <div class="content-width">
-          <div class="event-picker" id="event-picker" hidden>
-            <label for="insurance-event">Событие</label>
-            <select id="insurance-event" form="composer">
-              <option value="">Выберите событие</option>
-              <option value="hail">Град</option>
-              <option value="wear">Износ</option>
-              <option value="theft">Угон</option>
-            </select>
+          <div class="analysis-actions" id="analysis-actions" hidden>
+            <button type="button" id="retry-analysis" hidden>Повторить проверку</button>
+            <button type="button" id="new-analysis">Начать новый случай</button>
           </div>
           <form class="composer" id="composer" hidden>
-            <textarea id="question" rows="1" maxlength="4000" placeholder="Задайте вопрос о полисе…" aria-label="Вопрос о полисе" required></textarea>
+            <textarea id="question" rows="1" maxlength="4000" placeholder="Опишите, что произошло…" aria-label="Описание события" required></textarea>
             <button class="send-button" id="send" type="submit" aria-label="Отправить вопрос"><svg><use href="#send-icon"/></svg></button>
           </form>
           <p class="privacy"><svg><use href="#lock"/></svg><span id="privacy-text">Файлы хранятся в браузере.</span></p>

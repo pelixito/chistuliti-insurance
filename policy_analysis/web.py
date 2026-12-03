@@ -1,24 +1,18 @@
 """Локальный анализ страховых полисов через веб-интерфейс."""
 
 import argparse
-import base64
 import json
 import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import PureWindowsPath
 
 from dotenv import load_dotenv
 
 from policy_analysis.agent.gigachat import create_model
-from policy_analysis.agent.verdict_agent import run_agent
-from policy_analysis.citations import attach_citations
-from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
+from policy_analysis.analysis import MAX_PDF_BYTES, MODEL_TIMEOUT, RequestError, analyze
 from policy_analysis.paths import GIGACHAT_CA_PATH, PROJECT_ROOT
-from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
 
 
 WEB_ROOT = PROJECT_ROOT / "web"
-MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_REQUEST_BYTES = 4 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
 STATIC_PATHS = frozenset({
     "/index.html", "/workspace.html", "/draft.html",
@@ -28,52 +22,12 @@ STATIC_PATHS = frozenset({
 })
 
 
-class RequestError(ValueError):
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
-
-
 def web_model():
     if not os.getenv("GIGACHAT_CREDENTIALS", "").strip():
         raise RequestError(503, "Добавьте GIGACHAT_CREDENTIALS в .env и перезапустите сервер.")
     if not GIGACHAT_CA_PATH.is_file():
         raise RequestError(503, "Не найден сертификат для подключения к GigaChat.")
-    return create_model(timeout=30)
-
-
-def analyze(payload, model_factory):
-    if not isinstance(payload, dict) or payload.get("event_id") not in SUPPORTED_EVENTS:
-        raise RequestError(400, "Выберите событие: град, износ или угон.")
-    event_id = payload["event_id"]
-    facts = payload.get("facts")
-    if not isinstance(facts, str) or not facts.strip() or len(facts) > 4000:
-        raise RequestError(400, "Опишите событие. Можно ввести до 4000 символов.")
-    facts = facts.strip()
-
-    filename = payload.get("filename")
-    encoded = payload.get("pdf_base64")
-    if not isinstance(filename, str) or not filename or len(filename) > 255 or not isinstance(encoded, str):
-        raise RequestError(400, "Выберите PDF и отправьте описание события снова.")
-    filename = PureWindowsPath(filename).name
-    if not filename.lower().endswith(".pdf"):
-        raise RequestError(400, "Выберите файл в формате PDF.")
-    try:
-        data = base64.b64decode(encoded, validate=True)
-    except ValueError as error:
-        raise RequestError(400, "Не удалось получить PDF. Выберите файл снова.") from error
-    if len(data) > MAX_PDF_BYTES:
-        raise RequestError(413, "Выберите PDF до 25 МБ.")
-    try:
-        policy = read_policy_pdf_bytes(data, filename)
-    except PdfInputError as error:
-        raise RequestError(400, "Не удалось прочитать PDF. Проверьте текстовый слой и защиту файла.") from error
-    clauses = select_policy_clauses(policy, event_id)
-    if not clauses:
-        return {"status": "insufficient_evidence", "verdict": None,
-                "message": "В этом PDF не найдены условия по выбранному событию."}
-    result = run_agent(event_id, facts, clauses, model_factory())
-    return attach_citations({"clauses": clauses}, result)
+    return create_model(timeout=MODEL_TIMEOUT, max_retries=0)
 
 
 def make_server(port=8765, *, model_factory=web_model):

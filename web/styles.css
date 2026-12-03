@@ -229,8 +229,9 @@ a.brand { color: inherit; text-decoration: none; }
 .welcome .file-error { margin: 9px auto 0; }
 .draft-entry { display: inline-flex; align-items: center; min-height: 44px; margin-top: 10px; color: var(--accent-dark); font-weight: 650; text-underline-offset: 4px; }
 .chat-footer { padding: 14px 30px 17px; }
-.event-picker { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; color: var(--muted); font-size: 13px; }
-.event-picker select { min-height: 36px; border: 1px solid var(--border); border-radius: 9px; padding: 4px 8px; background: #fff; color: var(--ink); }
+.analysis-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.analysis-actions button { min-height: 36px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 9px; background: #fff; color: var(--accent-dark); font-size: 13px; }
+.analysis-actions button:hover { border-color: #95bfa8; background: #eaf6ee; }
 .composer { display: flex; align-items: end; gap: 12px; padding: 9px 9px 9px 15px; border-radius: 15px; border: 1px solid #cbded2; background: #fff; box-shadow: 0 6px 20px #1b47320a; }
 .composer:focus-within { border-color: #408a66; }
 .composer textarea { width: 100%; min-height: 40px; max-height: 120px; height: 40px; resize: none; border: 0; background: transparent; padding: 9px 0; line-height: 22px; font-size: 16px; outline: none; }

@@ -24,8 +24,9 @@ const documentDialog = byId("document-dialog");
 const documentPreview = byId("document-preview");
 const composer = byId("composer");
 const question = byId("question");
-const eventPicker = byId("event-picker");
-const insuranceEvent = byId("insurance-event");
+const analysisActions = byId("analysis-actions");
+const retryAnalysis = byId("retry-analysis");
+const newAnalysis = byId("new-analysis");
 const sendButton = byId("send");
 const privacyText = byId("privacy-text");
 const chatScroll = byId("chat-scroll");
@@ -40,6 +41,10 @@ const folders = new Map([
 const connectedMode = location.protocol !== "file:";
 const activeRequests = new Set();
 const offlinePdfGreeting = "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF. Разбор загруженных документов пока не подключён.";
+const previousGreetings = [
+  offlinePdfGreeting,
+  "Полис добавлен. Выберите событие и опишите, что произошло.",
+];
 const chats = new Map();
 const openFolders = new Set(["КАСКО"]);
 const pendingFolders = new Set();
@@ -344,7 +349,7 @@ function updateChatHeader() {
 }
 
 function greeting() {
-  return connectedMode ? "Полис добавлен. Выберите событие и опишите, что произошло." : offlinePdfGreeting;
+  return connectedMode ? "Полис добавлен. Опишите, что произошло с автомобилем." : offlinePdfGreeting;
 }
 
 function activate(chat) {
@@ -362,7 +367,7 @@ function activate(chat) {
   updateChatHeader();
   fileError.hidden = true;
   question.value = "";
-  insuranceEvent.value = "";
+  question.setCustomValidity("");
   renderChat();
   updateComposer();
   return renderFolders().get(chat?.id);
@@ -395,7 +400,7 @@ function renderChat() {
       avatar.append(icon("shield"));
       row.append(avatar);
     }
-    const text = connectedMode && message === history[0] && message.text === offlinePdfGreeting
+    const text = connectedMode && message === history[0] && previousGreetings.includes(message.text)
       ? greeting()
       : message.text;
     const bubble = create("div", text, "bubble");
@@ -418,14 +423,13 @@ function renderChat() {
   }
   chatScroll.scrollTop = displayed.length ? chatScroll.scrollHeight : 0;
   composer.hidden = !canSend;
-  eventPicker.hidden = !canSend;
-  insuranceEvent.required = canSend;
-  insuranceEvent.disabled = busy;
+  analysisActions.hidden = !canSend || busy || !(chat.pendingAnalysis || chat.retryAnalysis);
+  retryAnalysis.hidden = !chat?.retryAnalysis;
   sendButton.disabled = busy;
-  question.placeholder = connectedMode ? "Опишите, что произошло…" : "Задайте вопрос о полисе…";
-  question.setAttribute("aria-label", connectedMode ? "Описание события" : "Вопрос о полисе");
+  question.placeholder = chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : "Опишите, что произошло…";
+  question.setAttribute("aria-label", question.placeholder);
   privacyText.textContent = canSend && connectedMode
-    ? "Описание события и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
+    ? "Описание события, уточнения и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
     : "Файлы хранятся в браузере.";
 }
 
@@ -440,8 +444,11 @@ function encodePdf(file) {
 
 function assistantReply(result) {
   if (!result.verdict) {
+    if (result.question) {
+      return { role: "assistant", text: [result.message, result.question].filter(Boolean).join("\n") };
+    }
     const heading = result.status === "insufficient_evidence" ? "Недостаточно данных\n" : "";
-    return { role: "assistant", text: heading + result.message };
+    return { role: "assistant", text: heading + result.message, retryable: result.retryable === true };
   }
   const verdict = result.verdict;
   const heading = verdict.outcome === "payout" ? "Выплата" : "Отказ";
@@ -455,36 +462,55 @@ async function sendQuestion(text) {
   const chat = currentChat;
   const cleaned = text.trim();
   if (!cleaned || activeRequests.has(chat?.id) || !connectedMode || !chat?.file) return;
-  const file = chat.file;
-  const eventId = insuranceEvent.value;
-  if (!eventId) return;
+  const pending = chat.pendingAnalysis;
+  const input = pending ? {
+    ...pending.input,
+    clarifications: [...(pending.input.clarifications || []), { question: pending.question, answer: cleaned }],
+  } : { facts: cleaned };
+  const length = (input.clarifications || []).reduce(
+    (total, turn) => total + Array.from(turn.question).length + Array.from(turn.answer).length,
+    Array.from(input.facts).length,
+  );
+  if (length > 4000) {
+    question.setCustomValidity("Описание и уточнения слишком длинные. Сократите ответ или начните новый случай.");
+    question.reportValidity();
+    return;
+  }
 
   chat.messages.push({ role: "user", text: cleaned });
   question.value = "";
   updateComposer();
+  delete chat.pendingAnalysis;
+  await requestAnalysis(chat, input);
+}
+
+async function requestAnalysis(chat, input) {
+  const file = chat.file;
+  const history = chat.messages;
   activeRequests.add(chat.id);
+  chat.retryAnalysis = input;
   void save("policies", chat);
   renderChat();
-  let answer;
+  let result;
   try {
-    const payload = {
-      event_id: eventId,
-      facts: cleaned,
-      filename: chat.fileName,
-      pdf_base64: await encodePdf(file),
-    };
+    const payload = { ...input, filename: chat.fileName, pdf_base64: await encodePdf(file) };
     const response = await fetch("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(45000),
     });
-    answer = assistantReply(await response.json());
+    result = await response.json();
   } catch {
-    answer = { role: "assistant", text: "Не удалось получить ответ. Проверьте, запущен ли локальный сервер, и повторите запрос." };
+    result = { status: "error", retryable: true, message: "Связь прервалась или сервер не успел ответить. Повторите проверку." };
   }
   activeRequests.delete(chat.id);
-  if (chat.file === file) {
-    chat.messages.push(answer);
+  if (chat.file === file && chat.messages === history) {
+    const eventInput = result.event_id ? { ...input, event_id: result.event_id } : input;
+    delete chat.retryAnalysis;
+    if (result.question) chat.pendingAnalysis = { input: eventInput, question: result.question };
+    if (result.retryable) chat.retryAnalysis = eventInput;
+    history.push(assistantReply(result));
     void save("policies", chat);
   }
   if (currentChat?.id === chat.id) renderChat();
@@ -495,7 +521,10 @@ function updateComposer() {
   if (question.scrollHeight > 40) question.style.height = Math.min(question.scrollHeight, 120) + "px";
 }
 
-question.addEventListener("input", updateComposer);
+question.addEventListener("input", () => {
+  question.setCustomValidity("");
+  updateComposer();
+});
 question.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -506,6 +535,23 @@ composer.addEventListener("submit", (event) => {
   event.preventDefault();
   void sendQuestion(question.value);
 });
+retryAnalysis.addEventListener("click", () => {
+  const chat = currentChat;
+  if (!chat?.retryAnalysis || activeRequests.has(chat.id)) return;
+  if (chat.messages.at(-1)?.retryable) chat.messages.pop();
+  void requestAnalysis(chat, chat.retryAnalysis);
+});
+newAnalysis.addEventListener("click", () => {
+  const chat = currentChat;
+  if (!chat || activeRequests.has(chat.id)) return;
+  delete chat.pendingAnalysis;
+  delete chat.retryAnalysis;
+  question.setCustomValidity("");
+  void save("policies", chat);
+  renderChat();
+  question.focus();
+});
+
 async function prepareFile(file) {
   if (!file || categoryDialog.open) return;
   fileError.hidden = true;
@@ -570,6 +616,8 @@ byId("category-form").addEventListener("submit", (event) => {
   chat.fileName = pendingFile.name;
   delete chat.practice;
   delete chat.messages;
+  delete chat.pendingAnalysis;
+  delete chat.retryAnalysis;
   chats.set(chat.id, chat);
   void save("policies", chat);
   categoryDialog.close();
