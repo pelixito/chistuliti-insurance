@@ -10,7 +10,6 @@ import agent_cli
 from policy_analysis.citations import attach_citations
 from policy_analysis.retrieval import prepare_agent_input
 
-
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "agent-hail.json"
 EXPLANATIONS = (
     {"explanation": "Полис покрывает ущерб от града."},
@@ -37,6 +36,37 @@ def fact_check(status, *, includes_exclusion=True):
     if includes_exclusion:
         facts.append({"clause_index": 1, "fact": "Причина повреждения — град.", "status": "refuted"})
     return {"facts": facts, "reason": "Проверка суммы ущерба."}
+
+
+def test_model_and_api_url_can_be_selected_per_run(monkeypatch):
+    monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
+    monkeypatch.setenv("GIGACHAT_MODEL", "GigaChat-3-Ultra")
+    monkeypatch.delenv("GIGACHAT_BASE_URL", raising=False)
+
+    ultra = agent_cli.create_model(timeout=12, max_retries=0)
+
+    assert ultra.model == "GigaChat-3-Ultra"
+    assert ultra.base_url == "https://api.giga.chat/v1"
+    assert ultra.timeout == 12
+    assert ultra.max_retries == 0
+
+    monkeypatch.setenv("GIGACHAT_MODEL", "GigaChat-2-Pro")
+    monkeypatch.setenv("GIGACHAT_BASE_URL", "https://gigachat.devices.sberbank.ru/api/v1")
+    pro = agent_cli.create_model()
+
+    assert pro.model == "GigaChat-2-Pro"
+    assert pro.base_url == "https://gigachat.devices.sberbank.ru/api/v1"
+
+
+@pytest.mark.parametrize("model_id", [None, ""])
+def test_default_model_is_pro(monkeypatch, model_id):
+    monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
+    if model_id is None:
+        monkeypatch.delenv("GIGACHAT_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("GIGACHAT_MODEL", model_id)
+
+    assert agent_cli.create_model().model == "GigaChat-2-Pro"
 
 
 def test_agent_cli_accepts_conditions_from_pdf_registry(monkeypatch, capsys, tmp_path):

@@ -4,8 +4,8 @@ import sys
 import pytest
 
 import agent_check
+import agent_cli
 from agent_check import compare_result
-
 
 CLAUSE = {"kind": "exclusion", "quote": "Износ не покрывается.", "source": {"page": 1, "clause_number": "3.1"}, "limit_rub": None, "deductible_rub": None}
 CASE = {"clauses": [CLAUSE], "expected": {"status": "decided", "outcome": "denied", "clause_index": 0}}
@@ -30,6 +30,11 @@ def test_compare_unknown_and_service_error():
 @pytest.mark.parametrize("text_only", [False, True])
 def test_agent_check_mode_uses_same_cases_and_expectations(monkeypatch, capsys, text_only):
     seen = []
+    model_options = []
+
+    def create_client(**kwargs):
+        model_options.append(kwargs)
+        return object()
 
     def run_agent(event_id, facts, clauses, model, *, required_facts):
         seen.append(required_facts)
@@ -38,11 +43,13 @@ def test_agent_check_mode_uses_same_cases_and_expectations(monkeypatch, capsys, 
     args = ["agent_check", "--text-only"] if text_only else ["agent_check"]
     monkeypatch.setattr(sys, "argv", args)
     monkeypatch.setenv("GIGACHAT_CREDENTIALS", "test-key")
+    monkeypatch.setenv("GIGACHAT_MODEL", "GigaChat-2-Max")
     monkeypatch.setattr(agent_check, "load_dotenv", lambda path: None)
-    monkeypatch.setattr(agent_check, "GigaChat", lambda **kwargs: object())
+    monkeypatch.setattr(agent_cli, "GigaChat", create_client)
     monkeypatch.setattr(agent_check, "run_agent", run_agent)
 
     assert agent_check.main() == 1
+    assert [options["model"] for options in model_options] == ["GigaChat-2-Max"]
 
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()[:-1]]
     cases = json.loads((agent_check.ROOT / "examples/agent-check/cases.json").read_text(encoding="utf-8"))
