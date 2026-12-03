@@ -1,4 +1,4 @@
-"""Локальный веб-интерфейс учебного страхового агента."""
+"""Локальный анализ страховых полисов через веб-интерфейс."""
 
 import argparse
 import base64
@@ -14,7 +14,7 @@ from policy_analysis.agent.verdict_agent import run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
 from policy_analysis.paths import GIGACHAT_CA_PATH, PROJECT_ROOT
-from policy_analysis.retrieval import PILOT_EVENTS, select_policy_clauses
+from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
 
 
 WEB_ROOT = PROJECT_ROOT / "web"
@@ -43,7 +43,7 @@ def web_model():
 
 
 def analyze(payload, model_factory):
-    if not isinstance(payload, dict) or payload.get("event_id") not in PILOT_EVENTS:
+    if not isinstance(payload, dict) or payload.get("event_id") not in SUPPORTED_EVENTS:
         raise RequestError(400, "Выберите событие: град, износ или угон.")
     event_id = payload["event_id"]
     facts = payload.get("facts")
