@@ -114,6 +114,24 @@ def test_exclusion_and_uncertain():
     assert unknown["status"] == "insufficient_evidence" and unknown["verdict"] is None
 
 
+def test_demo_02_preserves_reason_without_verdict():
+    reason = "Размер ущерба по отношению к франшизе неизвестен."
+    result = run_agent(
+        "hail", "Град подтверждён, размер ущерба неизвестен.", CLAUSES,
+        FakeModel(response("insufficient_evidence", None, 0, reason)),
+    )
+    assert result == {"status": "insufficient_evidence", "verdict": None, "message": reason}
+
+
+@pytest.mark.parametrize("outcome,index", [("payout", 0), (None, False), (None, "0"), (None, 1)])
+def test_insufficient_evidence_rejects_other_conflicting_fields(outcome, index):
+    result = run_agent(
+        "hail", "Размер ущерба неизвестен.", CLAUSES,
+        FakeModel(response("insufficient_evidence", outcome, index)),
+    )
+    assert result["status"] == "error" and result["verdict"] is None
+
+
 def test_invalid_or_unavailable_model_has_no_verdict():
     for model in [FakeModel("не JSON"), FakeModel(response("decided", "payout", 99)), FakeModel(RuntimeError("secret"))]:
         result = run_agent("hail", "Град", CLAUSES, model)

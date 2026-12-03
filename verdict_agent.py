@@ -113,7 +113,9 @@ def build_agent(model):
             if status == "decided" and answer.get("outcome") == "insufficient_evidence" and "clause_index" in answer and answer["clause_index"] is None:
                 return {"result": {"status": "insufficient_evidence", "verdict": None, "message": reason}}
             if status == "insufficient_evidence":
-                if answer["outcome"] is not None or answer["clause_index"] is not None:
+                index = answer["clause_index"]
+                is_zero_index = type(index) is int and index == 0
+                if answer["outcome"] is not None or (index is not None and not is_zero_index):
                     raise ValueError()
                 return {"result": {"status": status, "verdict": None, "message": reason}}
             outcome, index = answer.get("outcome"), answer.get("clause_index")
