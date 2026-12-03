@@ -193,7 +193,7 @@ a.brand { color: inherit; text-decoration: none; }
 .welcome h1 { margin: 0; font-size: clamp(2.45rem, 5vw, 4.65rem); font-weight: 580; letter-spacing: -.055em; line-height: 1.01; }
 .welcome h1 em { color: var(--accent); font-family: var(--serif); font-weight: 400; font-style: italic; }
 .welcome-copy { margin: 18px auto 28px; color: var(--muted); font-size: 16px; line-height: 1.55; }
-.start-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(14px, 2.4vw, 32px); }
+.start-cards { display: grid; grid-template-columns: minmax(0, 420px); }
 .start-card {
   display: flex;
   flex-direction: column;
@@ -229,10 +229,6 @@ a.brand { color: inherit; text-decoration: none; }
 .welcome .file-error { margin: 9px auto 0; }
 .draft-entry { display: inline-flex; align-items: center; min-height: 44px; margin-top: 10px; color: var(--accent-dark); font-weight: 650; text-underline-offset: 4px; }
 .chat-footer { padding: 14px 30px 17px; }
-.suggestions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-.suggestions button { display: inline-flex; align-items: center; gap: 7px; background: #fff; border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; color: #344e40; font-size: 13px; }
-.suggestions button:hover { border-color: #95bfa8; background: #eaf6ee; }
-.suggestions svg { width: 15px; height: 15px; color: var(--accent); }
 .event-picker { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; color: var(--muted); font-size: 13px; }
 .event-picker select { min-height: 36px; border: 1px solid var(--border); border-radius: 9px; padding: 4px 8px; background: #fff; color: var(--ink); }
 .composer { display: flex; align-items: end; gap: 12px; padding: 9px 9px 9px 15px; border-radius: 15px; border: 1px solid #cbded2; background: #fff; box-shadow: 0 6px 20px #1b47320a; }
@@ -242,7 +238,7 @@ a.brand { color: inherit; text-decoration: none; }
 .send-button { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; }
 .composer textarea:placeholder-shown + .send-button { background: #e0eee6; color: #3c6751; cursor: default; }
 .send-button svg { width: 18px; height: 18px; }
-.send-button:disabled, .suggestions button:disabled { opacity: .6; cursor: wait; }
+.send-button:disabled { opacity: .6; cursor: wait; }
 .privacy { display: flex; align-items: center; justify-content: center; gap: 5px; margin: 11px 0 0; color: var(--muted); font-size: 12px; }
 .privacy svg { width: 13px; height: 13px; flex-shrink: 0; }
 .conversation { margin-top: 5px; }
@@ -304,7 +300,5 @@ dialog select { appearance: none; padding-right: 35px; background-image: url("da
   .card-art { aspect-ratio: 1.5; margin-bottom: 10px; }
   .card-title, .card-caption { margin-inline: 10px; }
   .card-title { margin-inline: 16px; font-size: 15px; }
-  .suggestions { flex-wrap: nowrap; overflow-x: auto; margin-bottom: 9px; padding-bottom: 3px; }
-  .suggestions button { flex: 0 0 auto; }
 }
 @media (prefers-reduced-motion: reduce) { .card-art { transition: none; } }

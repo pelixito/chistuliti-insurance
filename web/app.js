@@ -17,13 +17,11 @@ const activeButton = byId("active-document");
 const dropzone = byId("choose-file");
 const input = byId("file-input");
 const fileError = byId("file-error");
-const tryDemo = byId("try-demo");
 const categoryDialog = byId("category-dialog");
 const policyCategory = byId("policy-category");
 const accountDialog = byId("account-dialog");
 const documentDialog = byId("document-dialog");
 const documentPreview = byId("document-preview");
-const suggestions = byId("suggestions");
 const composer = byId("composer");
 const question = byId("question");
 const eventPicker = byId("event-picker");
@@ -39,18 +37,15 @@ const folders = new Map([
   ["ОСАГО", { id: "ОСАГО", name: "ОСАГО", icon: "shield" }],
   ["ДМС", { id: "ДМС", name: "ДМС", icon: "heart" }],
 ]);
-const demoName = "Пример полиса КАСКО";
-const demo = { id: "demo", name: demoName, category: "КАСКО", practice: true };
 const connectedMode = location.protocol !== "file:";
 const activeRequests = new Set();
-const offlineDemoGreeting = "Открыт учебный пример КАСКО. Спросите о покрытии, исключениях или о том, что будет при ДТП.";
 const offlinePdfGreeting = "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF. Разбор загруженных документов пока не подключён.";
-const chats = new Map([[demo.id, demo]]);
-const openFolders = new Set([demo.category]);
+const chats = new Map();
+const openFolders = new Set(["КАСКО"]);
 const pendingFolders = new Set();
 const pendingChats = new Set();
 let currentChat = null;
-let category = demo.category;
+let category = "КАСКО";
 let saveName;
 let pendingFile = null;
 let previewUrl = null;
@@ -117,16 +112,9 @@ async function restoreWorkspace() {
       if (!pendingFolders.has(folder.id)) folders.set(folder.id, folder);
     }
     for (const chat of savedChats) {
+      if (chat.id === "demo" || pendingChats.has(chat.id)) continue;
       if (chat.file) chat.fileName ??= chat.name;
-      if (pendingChats.has(chat.id)) {
-        if (chat.id === demo.id) {
-          if (demo.name === demoName) demo.name = chat.name;
-          if (chat.messages?.length) {
-            demo.messages = [...chat.messages, ...(demo.messages ?? []).slice(1)];
-          }
-        }
-        continue;
-      }
+      if (!chat.file && chat.practice) delete chat.messages;
       chats.set(chat.id, chat);
       if (currentChat?.id === chat.id) {
         chat.messages ??= currentChat.messages;
@@ -349,17 +337,14 @@ function updateChatHeader() {
   byId("chat-title").textContent = currentChat?.name ?? "Новый чат";
   byId("chat-title").title = currentChat?.name ?? "";
   renameChat.hidden = !currentChat;
-  activeButton.hidden = !currentChat?.file && !currentChat?.practice;
+  activeButton.hidden = !currentChat?.file;
   const fileName = currentChat?.fileName ?? currentChat?.name ?? "";
   byId("active-name").textContent = fileName;
   activeButton.title = fileName;
 }
 
-function greeting(chat) {
-  if (chat.file) {
-    return connectedMode ? "Полис добавлен. Выберите событие и опишите, что произошло." : offlinePdfGreeting;
-  }
-  return connectedMode ? "Открыт учебный полис КАСКО для проверки угона. Попробуйте пример ниже или опишите обстоятельства угона." : offlineDemoGreeting;
+function greeting() {
+  return connectedMode ? "Полис добавлен. Выберите событие и опишите, что произошло." : offlinePdfGreeting;
 }
 
 function activate(chat) {
@@ -369,8 +354,8 @@ function activate(chat) {
     openFolders.add(category);
     if (!chat.messages) {
       chat.messages = [];
-      if (chat.practice || chat.file) {
-        chat.messages.push({ role: "assistant", text: greeting(chat) });
+      if (chat.file) {
+        chat.messages.push({ role: "assistant", text: greeting() });
       }
     }
   }
@@ -390,7 +375,7 @@ function openChat(chat) {
     return;
   }
   if (smallScreen.matches) setSidebar(false);
-  const target = chat.practice ? question : chat.file ? activeButton : dropzone;
+  const target = chat.file ? activeButton : dropzone;
   target.focus();
 }
 
@@ -399,9 +384,8 @@ function renderChat() {
   const history = chat?.messages ?? [];
   const busy = activeRequests.has(chat?.id);
   const displayed = busy ? [...history, { role: "assistant", text: "Проверяю условия полиса…" }] : history;
-  const canSend = Boolean(chat?.practice || (connectedMode && chat?.file));
-  const demoChat = Boolean(chat?.practice && !chat.file);
-  byId("welcome").hidden = Boolean(chat?.practice || chat?.file);
+  const canSend = Boolean(connectedMode && chat?.file);
+  byId("welcome").hidden = Boolean(chat?.file);
   byId("conversation").hidden = !displayed.length;
   messages.replaceChildren();
   for (const message of displayed) {
@@ -411,8 +395,8 @@ function renderChat() {
       avatar.append(icon("shield"));
       row.append(avatar);
     }
-    const text = connectedMode && message === history[0] && [offlineDemoGreeting, offlinePdfGreeting].includes(message.text)
-      ? greeting(chat)
+    const text = connectedMode && message === history[0] && message.text === offlinePdfGreeting
+      ? greeting()
       : message.text;
     const bubble = create("div", text, "bubble");
     if (connectedMode && message.citations?.length) {
@@ -433,18 +417,9 @@ function renderChat() {
     messages.append(row);
   }
   chatScroll.scrollTop = displayed.length ? chatScroll.scrollHeight : 0;
-  suggestions.hidden = !demoChat;
-  for (const button of suggestions.querySelectorAll("button")) {
-    button.hidden = Boolean(button.dataset.event) !== connectedMode;
-    button.disabled = busy;
-  }
   composer.hidden = !canSend;
-  eventPicker.hidden = !canSend || !connectedMode;
-  for (const option of insuranceEvent.options) {
-    option.hidden = demoChat && option.value !== "theft";
-  }
-  if (connectedMode && demoChat) insuranceEvent.value = "theft";
-  insuranceEvent.required = canSend && connectedMode;
+  eventPicker.hidden = !canSend;
+  insuranceEvent.required = canSend;
   insuranceEvent.disabled = busy;
   sendButton.disabled = busy;
   question.placeholder = connectedMode ? "Опишите, что произошло…" : "Задайте вопрос о полисе…";
@@ -452,19 +427,6 @@ function renderChat() {
   privacyText.textContent = canSend && connectedMode
     ? "Описание события и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
     : "Файлы хранятся в браузере.";
-}
-
-function replyTo(text) {
-  if (/исключ|не покры|отказ/i.test(text)) {
-    return "В учебном примере исключены естественный износ, поломки без ДТП и ущерб при управлении человеком, который не допущен к вождению по договору.";
-  }
-  if (/дтп|авари|столкнов/i.test(text)) {
-    return "По учебному примеру повреждения автомобиля при ДТП входят в покрытие. Если условия соблюдены, из суммы возмещения вычитается франшиза 15 000 ₽.";
-  }
-  if (/покры|риск|угон|франшиз/i.test(text)) {
-    return "В учебном примере покрываются повреждения при ДТП, угон и ущерб от града. При возмещении применяется франшиза 15 000 ₽.";
-  }
-  return "В этом учебном примере есть готовые ответы о покрытии, исключениях и ДТП. Выберите один из примеров вопросов под чатом.";
 }
 
 function encodePdf(file) {
@@ -492,31 +454,25 @@ function assistantReply(result) {
 async function sendQuestion(text) {
   const chat = currentChat;
   const cleaned = text.trim();
-  if (!cleaned || activeRequests.has(chat?.id) || !(chat?.practice || (connectedMode && chat?.file))) return;
+  if (!cleaned || activeRequests.has(chat?.id) || !connectedMode || !chat?.file) return;
   const file = chat.file;
   const eventId = insuranceEvent.value;
-  if (connectedMode && !eventId) return;
+  if (!eventId) return;
 
   chat.messages.push({ role: "user", text: cleaned });
   question.value = "";
   updateComposer();
-  if (!connectedMode) {
-    chat.messages.push({ role: "assistant", text: replyTo(cleaned) });
-    void save("policies", chat);
-    renderChat();
-    return;
-  }
-
   activeRequests.add(chat.id);
   void save("policies", chat);
   renderChat();
   let answer;
   try {
-    const payload = { event_id: eventId, facts: cleaned };
-    if (file) {
-      payload.filename = chat.fileName;
-      payload.pdf_base64 = await encodePdf(file);
-    }
+    const payload = {
+      event_id: eventId,
+      facts: cleaned,
+      filename: chat.fileName,
+      pdf_base64: await encodePdf(file),
+    };
     const response = await fetch("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -550,23 +506,6 @@ composer.addEventListener("submit", (event) => {
   event.preventDefault();
   void sendQuestion(question.value);
 });
-suggestions.addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-question]");
-  if (!button) return;
-  if (connectedMode) insuranceEvent.value = button.dataset.event;
-  void sendQuestion(button.dataset.question);
-});
-tryDemo.addEventListener("click", () => {
-  const chat = currentChat ?? chats.get(demo.id);
-  if (!chat.practice) {
-    chat.practice = true;
-    delete chat.messages;
-  }
-  activate(chat);
-  if (chat.id !== demo.id) void save("policies", chat);
-  suggestions.querySelector("button:not([hidden])").focus();
-});
-
 async function prepareFile(file) {
   if (!file || categoryDialog.open) return;
   fileError.hidden = true;
@@ -629,7 +568,7 @@ byId("category-form").addEventListener("submit", (event) => {
   const chat = currentChat ?? { id: crypto.randomUUID(), category: policyCategory.value, name: pendingFile.name };
   chat.file = pendingFile.slice(0, pendingFile.size, "application/pdf");
   chat.fileName = pendingFile.name;
-  chat.practice = false;
+  delete chat.practice;
   delete chat.messages;
   chats.set(chat.id, chat);
   void save("policies", chat);
@@ -670,33 +609,17 @@ byId("account-form").addEventListener("submit", (event) => {
 });
 
 function openDocument(chat, source = {}) {
-  let filename = source.source_file ?? chat.fileName ?? chat.name;
-  let url;
-  if (chat.file) {
-    previewUrl = URL.createObjectURL(chat.file);
-    url = previewUrl;
-  } else if (connectedMode) {
-    filename = source.registry_id === "kasko-rules-v1" ? "kasko-rules-v1.pdf" : "kasko-policy.pdf";
-    url = "/examples/pilot/" + filename;
-  }
-
+  if (!chat.file) return;
+  const filename = source.source_file ?? chat.fileName ?? chat.name;
+  previewUrl = URL.createObjectURL(chat.file);
+  const view = create("iframe");
+  view.src = Number.isInteger(source.page) ? previewUrl + "#page=" + source.page : previewUrl;
+  view.title = "Предпросмотр PDF";
+  const download = create("a", "Скачать PDF");
+  download.href = previewUrl;
+  download.download = filename;
   byId("document-title").textContent = filename;
-  if (!url) {
-    documentPreview.replaceChildren(
-      create("p", "Учебный пример полиса КАСКО для демонстрации чата."),
-      create("p", "Покрытие: повреждения при ДТП и граде, угон автомобиля."),
-      create("p", "Франшиза: 15 000 ₽ по каждому страховому событию."),
-      create("p", "Исключения: естественный износ, поломки без ДТП и ущерб при управлении человеком, который не допущен к вождению по договору."),
-    );
-  } else {
-    const view = create("iframe");
-    view.src = Number.isInteger(source.page) ? url + "#page=" + source.page : url;
-    view.title = "Предпросмотр PDF";
-    const download = create("a", "Скачать PDF");
-    download.href = url;
-    download.download = filename;
-    documentPreview.replaceChildren(view, download);
-  }
+  documentPreview.replaceChildren(view, download);
   documentDialog.showModal();
 }
 
@@ -716,5 +639,5 @@ for (const button of document.querySelectorAll(".dialog-close")) {
 }
 
 showProfile(profileName());
-activate(location.hash === "#demo" ? demo : null);
+activate(null);
 workspaceReady = restoreWorkspace();

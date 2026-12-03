@@ -13,7 +13,7 @@ from policy_analysis.web import make_server
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEMO_REQUEST = {"event_id": "theft", "facts": "Автомобиль угнали. Оба комплекта ключей не переданы."}
+REQUEST_WITHOUT_PDF = {"event_id": "wear", "facts": "Причина повреждения — естественный износ."}
 
 
 @contextmanager
@@ -57,28 +57,23 @@ def uploaded_policy(event_id):
             "filename": "Мой полис.pdf", "pdf_base64": base64.b64encode(pdf).decode()}
 
 
-def test_site_and_demo_verdict_with_real_pdf_citations():
-    model = denying_model(2, 1)
-    with web_client(lambda: model) as fetch:
-        assert fetch("GET", "/")[0] == 200
-        assert fetch("GET", "/workspace.html")[0] == 200
-        assert fetch("GET", "/assets/brand.svg")[0] == 200
-        assert fetch("GET", "/assets/kasko-road-background.webp")[0] == 200
-        status, pdf = fetch("GET", "/examples/pilot/kasko-rules-v1.pdf?version=1")
+def test_site_has_no_demo_chat_or_demo_pdfs():
+    factory = Mock()
+    with web_client(factory) as fetch:
+        status, page = fetch("GET", "/")
         assert status == 200
-        assert pdf == (ROOT / "examples" / "pilot" / "kasko-rules-v1.pdf").read_bytes()
-        assert fetch("HEAD", "/examples/pilot/kasko-policy.pdf")[0] == 200
-        assert fetch("GET", "/examples/pilot/registry.json")[0] == 404
+        assert b"#demo" not in page
+        status, page = fetch("GET", "/workspace.html")
+        assert status == 200
+        assert b'id="choose-file"' in page
+        assert b'id="try-demo"' not in page
+        assert fetch("GET", "/assets/kasko-road-background.webp")[0] == 200
+        assert fetch("GET", "/examples/pilot/kasko-rules-v1.pdf")[0] == 404
         assert fetch("GET", "/.env")[0] == 404
-        status, result = submit(fetch, DEMO_REQUEST)
-
-    assert status == 200
-    verdict = result["verdict"]
-    assert verdict["outcome"] == "denied"
-    assert [citation["source"]["page"] for citation in verdict["citations"]] == [12, 1, 2]
-    first_request = json.loads(model.invoke.call_args_list[0].args[0][-1].content)
-    assert first_request["facts"] == DEMO_REQUEST["facts"]
-    assert "Угон не покрывается" in first_request["clauses"][1]["quote"]
+        status, body = submit(fetch, REQUEST_WITHOUT_PDF)
+        assert status == 400
+        assert body["verdict"] is None
+    factory.assert_not_called()
 
 
 def test_uploaded_pdf_supplies_source_and_quote():
@@ -112,7 +107,7 @@ def test_missing_conditions_skip_model():
 def test_bad_input_skips_model(overrides):
     factory = Mock()
     with web_client(factory) as fetch:
-        status, result = submit(fetch, {**DEMO_REQUEST, **overrides})
+        status, result = submit(fetch, {**uploaded_policy("wear"), **overrides})
 
     assert status == 400
     assert result["verdict"] is None
@@ -122,7 +117,7 @@ def test_bad_input_skips_model(overrides):
 def test_requests_from_another_origin_are_rejected():
     factory = Mock()
     with web_client(factory) as fetch:
-        status, _ = submit(fetch, DEMO_REQUEST, {"Origin": "https://example.org"})
+        status, _ = submit(fetch, uploaded_policy("wear"), {"Origin": "https://example.org"})
 
     assert status == 403
     factory.assert_not_called()
@@ -131,7 +126,7 @@ def test_requests_from_another_origin_are_rejected():
 def test_model_error_returns_readable_message_without_service_details():
     model = Mock(invoke=Mock(side_effect=RuntimeError("service details")))
     with web_client(lambda: model) as fetch:
-        status, result = submit(fetch, DEMO_REQUEST)
+        status, result = submit(fetch, uploaded_policy("wear"))
 
     assert status == 502
     assert result["status"] == "error"

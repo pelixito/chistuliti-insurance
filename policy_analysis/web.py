@@ -14,25 +14,17 @@ from policy_analysis.agent.verdict_agent import run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
 from policy_analysis.paths import GIGACHAT_CA_PATH, PROJECT_ROOT
-from policy_analysis.retrieval import PILOT_EVENTS, prepare_agent_input, select_policy_clauses
+from policy_analysis.retrieval import PILOT_EVENTS, select_policy_clauses
 
 
 WEB_ROOT = PROJECT_ROOT / "web"
-PILOT_DIR = PROJECT_ROOT / "examples" / "pilot"
-PILOT_REGISTRY = PILOT_DIR / "registry.json"
-DEMO_PDFS = {
-    f"/examples/pilot/{name}": PILOT_DIR / name
-    for name in ("kasko-policy.pdf", "kasko-rules-v1.pdf")
-}
 MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_REQUEST_BYTES = 4 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
 STATIC_PATHS = frozenset({
     "/index.html", "/workspace.html", "/draft.html",
     "/styles.css", "/home.css", "/draft.css", "/app.js", "/home.js", "/draft.js",
-    "/assets/policy.jpg", "/assets/demo-chat.jpg",
     "/assets/brand.svg", "/assets/kasko-canopy.webp", "/assets/kasko-car-lighting.webp",
-    "/assets/kasko-road-background.webp", "/assets/kasko-road.webp", "/assets/policy-desk.webp",
-    *DEMO_PDFS,
+    "/assets/kasko-road-background.webp", "/assets/policy-desk.webp",
 })
 
 
@@ -59,34 +51,29 @@ def analyze(payload, model_factory):
         raise RequestError(400, "Опишите событие. Можно ввести до 4000 символов.")
     facts = facts.strip()
 
-    if "pdf_base64" in payload or "filename" in payload:
-        filename = payload.get("filename")
-        encoded = payload.get("pdf_base64")
-        if not isinstance(filename, str) or not filename or len(filename) > 255 or not isinstance(encoded, str):
-            raise RequestError(400, "Выберите PDF и отправьте описание события снова.")
-        filename = PureWindowsPath(filename).name
-        if not filename.lower().endswith(".pdf"):
-            raise RequestError(400, "Выберите файл в формате PDF.")
-        try:
-            data = base64.b64decode(encoded, validate=True)
-        except ValueError as error:
-            raise RequestError(400, "Не удалось получить PDF. Выберите файл снова.") from error
-        if len(data) > MAX_PDF_BYTES:
-            raise RequestError(413, "Выберите PDF до 25 МБ.")
-        try:
-            policy = read_policy_pdf_bytes(data, filename)
-        except PdfInputError as error:
-            raise RequestError(400, "Не удалось прочитать PDF. Проверьте текстовый слой и защиту файла.") from error
-        incoming = {"status": "ready", "clauses": select_policy_clauses(policy, event_id), "message": None}
-    else:
-        incoming = prepare_agent_input(PILOT_REGISTRY, "kasko-policy", event_id, facts)
-
-    clauses = incoming["clauses"]
+    filename = payload.get("filename")
+    encoded = payload.get("pdf_base64")
+    if not isinstance(filename, str) or not filename or len(filename) > 255 or not isinstance(encoded, str):
+        raise RequestError(400, "Выберите PDF и отправьте описание события снова.")
+    filename = PureWindowsPath(filename).name
+    if not filename.lower().endswith(".pdf"):
+        raise RequestError(400, "Выберите файл в формате PDF.")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError as error:
+        raise RequestError(400, "Не удалось получить PDF. Выберите файл снова.") from error
+    if len(data) > MAX_PDF_BYTES:
+        raise RequestError(413, "Выберите PDF до 25 МБ.")
+    try:
+        policy = read_policy_pdf_bytes(data, filename)
+    except PdfInputError as error:
+        raise RequestError(400, "Не удалось прочитать PDF. Проверьте текстовый слой и защиту файла.") from error
+    clauses = select_policy_clauses(policy, event_id)
     if not clauses:
         return {"status": "insufficient_evidence", "verdict": None,
-                "message": incoming["message"] or "В этом PDF не найдены условия по выбранному событию."}
+                "message": "В этом PDF не найдены условия по выбранному событию."}
     result = run_agent(event_id, facts, clauses, model_factory())
-    return attach_citations(incoming, result)
+    return attach_citations({"clauses": clauses}, result)
 
 
 def make_server(port=8765, *, model_factory=web_model):
@@ -95,12 +82,6 @@ def make_server(port=8765, *, model_factory=web_model):
 
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
-
-        def translate_path(self, path):
-            demo_pdf = DEMO_PDFS.get(path.partition("?")[0])
-            if demo_pdf is not None:
-                return str(demo_pdf)
-            return super().translate_path(path)
 
         def send_head(self):
             path = self.path.partition("?")[0]

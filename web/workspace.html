@@ -67,17 +67,12 @@
       <div class="chat-scroll" id="chat-scroll">
         <section class="welcome content-width" id="welcome" aria-labelledby="welcome-title">
           <h1 id="welcome-title">Страховой полис<br><em>простыми словами</em></h1>
-          <p class="welcome-copy">Откройте свой полис КАСКО, ОСАГО или ДМС<br class="wide-break"> или попробуйте учебный чат.</p>
+          <p class="welcome-copy">Добавьте свой PDF, чтобы открыть полис или проверить страховое событие.</p>
           <div class="start-cards">
             <button class="start-card" id="choose-file" type="button" aria-describedby="upload-hint">
               <img class="card-art" src="assets/policy-desk.webp" width="1100" height="733" alt="" draggable="false">
               <span class="card-title">Загрузить свой полис</span>
               <span class="card-caption" id="upload-hint">Выберите или перетащите PDF до 25 МБ</span>
-            </button>
-            <button class="start-card" id="try-demo" type="button" aria-describedby="demo-hint">
-              <img class="card-art" src="assets/kasko-road.webp" width="1536" height="1024" alt="" draggable="false">
-              <span class="card-title">Попробовать чат</span>
-              <span class="card-caption" id="demo-hint">Учебный пример полиса КАСКО</span>
             </button>
           </div>
           <p class="file-error" id="file-error" role="alert" hidden></p>
@@ -91,12 +86,6 @@
 
       <footer class="chat-footer">
         <div class="content-width">
-          <div class="suggestions" id="suggestions" aria-label="Примеры вопросов" hidden>
-            <button type="button" data-question="Что покрывает полис?"><svg><use href="#sparkle"/></svg>Что покрывает полис?</button>
-            <button type="button" data-question="Какие есть исключения?"><svg><use href="#warning"/></svg>Какие есть исключения?</button>
-            <button type="button" data-question="Что если я попаду в ДТП?"><svg><use href="#question-icon"/></svg>Что если я попаду в ДТП?</button>
-            <button type="button" data-event="theft" data-question="Автомобиль угнали. Оба комплекта ключей не переданы."><svg><use href="#question-icon"/></svg>Проверить пример угона</button>
-          </div>
           <div class="event-picker" id="event-picker" hidden>
             <label for="insurance-event">Событие</label>
             <select id="insurance-event" form="composer">
