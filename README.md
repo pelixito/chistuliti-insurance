@@ -13,6 +13,8 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ~~~
 
+На macOS и Linux создайте окружение командой `python3.12 -m venv .venv`, активируйте его через `source .venv/bin/activate`, затем установите зависимости и выполните `cp -n .env.example .env`.
+
 Заполните `GIGACHAT_CREDENTIALS` в локальном файле `.env`. Модель и адрес API можно указать в `GIGACHAT_MODEL` и `GIGACHAT_BASE_URL`. Запустите сервер:
 
 ~~~powershell
