@@ -30,9 +30,16 @@ _RULES_REFERENCE = re.compile(
     r"|правил(?:а|ами|ам)?\s+редакции)\b",
     re.IGNORECASE,
 )
-_RULES_TITLE = re.compile(r"(?m)^[ \t]*(?:(?:учебные|общие|типовые)\s+)?правила\b", re.IGNORECASE)
-# В PDF учебных правил редакция задана в реестре пилота. Сверяем содержимое по SHA-256.
-_PILOT_RULES = {"1320570d65b37e1a4afa240b4e97dbbf9a1d8407f1af9bf0bd87ca3aada7aec8": "1"}
+_RULES_TITLE = re.compile(r"(?m)^[ \t]*(?:(?:учебные|общие|типовые)\s+)?правила[^\S\r\n]+(?P<title>[^\r\n]+)", re.IGNORECASE)
+_INSURER = r"\b(?:ООО|СПАО|САО|ПАО|АО|ОАО|ЗАО)\s*[«\"](?P<insurer>[^»\"\r\n]+)[»\"]"
+_NAMED_RULES = re.compile(
+    rf"\bправил(?:а|ам|ами)\s+(?P<title>[^.?!«»\"]{{1,120}}?)\s+{_INSURER}\s*,?\s*редакци[яию]\b",
+    re.IGNORECASE,
+)
+# Учебные документы не указывают страховщика. Известную пару связываем по содержимому обоих PDF.
+_PILOT_POLICY = "3ba3329754b17d24846aaec62bc20132262ba79db5ac28a04f0640e85ce3df81"
+_PILOT_RULES = "1320570d65b37e1a4afa240b4e97dbbf9a1d8407f1af9bf0bd87ca3aada7aec8"
+
 
 
 def load_registry(path: Path) -> dict[str, RegisteredDocument]:
@@ -51,8 +58,29 @@ def rule_reference(policy: Policy) -> tuple[bool, str | None]:
     return bool(references), next(iter(editions)) if len(editions) == 1 else None
 
 
-def matches_rule_edition(rules: Policy, edition: str) -> bool:
-    if rules.document_id in _PILOT_RULES:
-        return _PILOT_RULES[rules.document_id] == edition
-    title = rules.pages[0].text[:1000]
-    return bool(_RULES_TITLE.search(title) and set(_EDITION.findall(title)) == {edition})
+def _normalized(text: str) -> str:
+    return " ".join(text.casefold().replace("ё", "е").split())
+
+
+def matches_policy_rules(policy: Policy, rules: Policy, edition: str) -> bool:
+    if rules.document_id == _PILOT_RULES:
+        return policy.document_id == _PILOT_POLICY and edition == "1"
+    references = {
+        (_normalized(match["title"]), _normalized(match["insurer"]))
+        for part in policy.clause_fragments
+        if _RULES_REFERENCE.search(part.text)
+        for match in _NAMED_RULES.finditer(part.text)
+    }
+    if len(references) != 1:
+        return False
+    (title, insurer), = references
+    first_page = rules.pages[0].text[:1000]
+    heading = _RULES_TITLE.search(first_page)
+    if not heading or set(_EDITION.findall(first_page)) != {edition}:
+        return False
+    heading_title = heading["title"]
+    details = re.search(rf"{_INSURER}|\bредакция\b", heading_title, re.IGNORECASE)
+    if details:
+        heading_title = heading_title[:details.start()].rstrip(" ,")
+    insurers = {_normalized(match["insurer"]) for match in re.finditer(_INSURER, first_page, re.IGNORECASE)}
+    return _normalized(heading_title) == title and insurers == {insurer}

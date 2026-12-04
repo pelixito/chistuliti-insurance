@@ -95,6 +95,17 @@ class PolicyAnalysisTests(unittest.TestCase):
                 if expected == "denied":
                     self.assertEqual(result["verdict"]["source"]["clause_number"], "4.1")
 
+    def test_deductible_in_the_amount_of_is_applied(self):
+        policy = policy_with_pages(
+            "2.1. Покрывается ущерб от града.",
+            "4.1. Безусловная франшиза в размере 15 000 руб.",
+        )
+        clauses = select_policy_clauses(policy, "hail")
+        result = run_agent("hail", "Град повредил автомобиль. Ущерб 10 000 руб.", clauses, Model(["confirmed"]))
+        self.assertEqual(result["verdict"]["outcome"], "denied")
+        self.assertEqual(result["verdict"]["deductible_rub"], 15_000)
+        self.assertEqual(result["verdict"]["source"]["clause_number"], "4.1")
+
     def test_period_checks_known_date_and_asks_for_missing_date(self):
         policy = policy_with_pages(
             "1.1. Договор действует с 01.01.2026 по 31.12.2026.",
@@ -122,10 +133,24 @@ class PolicyAnalysisTests(unittest.TestCase):
                 self.assertEqual(result["status"], "insufficient_evidence")
                 self.assertIsNone(result["verdict"])
 
+    def test_same_edition_from_another_insurer_or_product_is_rejected(self):
+        policy = policy_with_pages(
+            "1. Применяются правила КАСКО АО «Страховщик А» редакции 1.\n2. Угон покрывается."
+        )
+        for header in ('ПРАВИЛА КАСКО АО «Страховщик Б»', 'ПРАВИЛА ДМС АО «Страховщик А»'):
+            with self.subTest(header=header):
+                rules = policy_with_pages(header + "\nРедакция 1\n12.1. Угон не покрывается.")
+                with patch("policy_analysis.analysis.read_uploaded_policy", side_effect=[policy, rules]):
+                    result = analyze({"facts": "Автомобиль угнали.", "event_id": "theft", "rules_document": {}},
+                                     lambda: Model(["confirmed", "confirmed"]))
+                self.assertEqual(result["status"], "insufficient_evidence")
+                self.assertTrue(result["requires_rules"])
+                self.assertIsNone(result["verdict"])
+
     def test_matching_rules_are_considered_and_cited(self):
-        policy = policy_with_pages("1. Применяются правила редакции 1.\n2. Угон покрывается.")
+        policy = policy_with_pages("1. Применяются правила КАСКО АО «Страховщик А» редакции 1.\n2. Угон покрывается.")
         rules = policy_with_pages(
-            "ПРАВИЛА КАСКО\nРедакция 1\n"
+            "ПРАВИЛА КАСКО АО «Страховщик А»\nРедакция 1\n"
             "12.1. Угон не покрывается, если страховщику не переданы оба комплекта ключей."
         )
         with patch("policy_analysis.analysis.read_uploaded_policy", side_effect=[policy, rules]):

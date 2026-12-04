@@ -31,7 +31,7 @@ _THEFT_SCHEDULE = re.compile(
     r"(?:Ущерб\s+и\s+)?Хищение\s*:\s*[1-9][\d\s]*\s*руб\.",
     re.IGNORECASE,
 )
-_DEDUCTIBLE_AMOUNT = r"франшиза(?:\s+составляет)?\s*[:—–-]?\s*(\d[\d\s]*)\s*(?:руб\b|₽)"
+_DEDUCTIBLE_AMOUNT = r"франшиза(?:\s+(?:составляет|в\s+размере))?\s*[:—–-]?\s*(\d[\d\s]*)\s*(?:руб(?:л(?:ь|я|ей))?\b|₽)"
 _GENERAL_DEDUCTIBLE = re.compile(
     rf"(?:(?:общая|безусловная|условная)\s+)*{_DEDUCTIBLE_AMOUNT}\.?\s*$", re.IGNORECASE,
 )

@@ -16,7 +16,7 @@ from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
 from policy_analysis.document_questions import answer_document_question
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
-from policy_analysis.registry import matches_rule_edition, rule_reference
+from policy_analysis.registry import matches_policy_rules, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
 
 
@@ -196,9 +196,10 @@ def analyze(payload, model_factory):
                 rules = read_uploaded_policy(attachment)
             except RequestError as error:
                 raise RequestError(error.status, f"Файл правил. {error}") from error
-        if rules is None or not matches_rule_edition(rules, edition):
+        if rules is None or not matches_policy_rules(policy, rules, edition):
             return {"status": "insufficient_evidence", "verdict": None, "requires_rules": True, "event_id": event_id,
-                    "message": f"Приложите PDF правил страхования редакции {edition}, на которую ссылается полис."}
+                    "message": (f"Приложите правила страхования редакции {edition}, указанные в полисе. "
+                                "Название правил и страховщик должны совпадать.")}
 
     clauses = select_policy_clauses(policy, event_id)
     if rules is not None:

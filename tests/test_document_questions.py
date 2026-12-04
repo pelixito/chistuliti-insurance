@@ -9,18 +9,21 @@ from test_retrieval import policy_with_pages
 
 
 class DocumentModel:
-    def __init__(self, answer, event_id="document_question", search_query=None):
+    def __init__(self, answer, event_id="document_question", search_query=None, supported=True):
         self.answer = answer
         self.event_id = event_id
         self.search_query = search_query
+        self.supported = supported
         self.calls = []
 
     def invoke(self, messages):
         self.calls.append(messages)
         if len(self.calls) == 1:
             data = {"event_id": self.event_id, "search_query": self.search_query}
-        else:
+        elif len(self.calls) == 2:
             data = self.answer(json.loads(messages[-1].content))
+        else:
+            data = {"supported": self.supported}
         return SimpleNamespace(content=json.dumps(data, ensure_ascii=False))
 
 
@@ -43,7 +46,7 @@ class DocumentQuestionsTests(unittest.TestCase):
         def answer(data):
             passage = next(p for p in data["passages"] if p["clause_number"] == "2.2")
             return {"status": "answered", "answer": "В течение 10 рабочих дней после подготовки всех документов.",
-                    "citations": [{"index": passage["index"], "quote": "в течение 10 рабочих дней"}]}
+                    "citations": [{"index": passage["index"], "quote": "в течение 10 рабочих дней после получения и составления всех необходимых документов"}]}
 
         model = DocumentModel(answer)
         result = self.send("в течении скольки рабочих дней страховщик должен выплатить", model)
@@ -52,7 +55,7 @@ class DocumentQuestionsTests(unittest.TestCase):
         self.assertIsNone(result["verdict"])
         self.assertEqual(result["citations"][0]["source"]["page"], 1)
         self.assertEqual(result["citations"][0]["source"]["clause_number"], "2.2")
-        self.assertEqual(len(model.calls), 2)
+        self.assertEqual(len(model.calls), 3)
 
     def test_release_from_payment_may_cite_multiple_clauses(self):
         def answer(data):
@@ -64,6 +67,22 @@ class DocumentQuestionsTests(unittest.TestCase):
         self.assertEqual(result["status"], "answered")
         self.assertEqual({source["source"]["clause_number"] for source in result["citations"]}, {"2.14", "2.16"})
         self.assertTrue(all(source["source"]["page"] == 2 for source in result["citations"]))
+
+    def test_true_quote_does_not_allow_a_different_deadline(self):
+        model = DocumentModel(lambda data: {"status": "answered", "answer": "Платят в течение 30 рабочих дней.",
+                                           "citations": [{"index": 0, "quote": "в течение 10 рабочих дней"}]})
+        result = self.send("Какой срок выплаты?", model)
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertEqual(len(model.calls), 2)
+
+    def test_answer_rejected_when_evidence_verifier_disagrees(self):
+        model = DocumentModel(lambda data: {"status": "answered", "answer": "Документы можно не подавать.",
+                                           "citations": [{"index": 0, "quote": "после получения и составления всех необходимых документов"}]},
+                              supported=False)
+        result = self.send("Можно ли не подавать документы?", model)
+        self.assertEqual(result["status"], "insufficient_evidence")
+        payload = json.loads(model.calls[2][-1].content)
+        self.assertEqual(payload["quotes"], ["после получения и составления всех необходимых документов"])
 
     def test_fabricated_quote_is_rejected(self):
         model = DocumentModel(lambda data: {"status": "answered", "answer": "90 дней", "citations": [
