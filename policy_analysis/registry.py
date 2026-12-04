@@ -52,6 +52,13 @@ def load_document(root: Path, entry: RegisteredDocument) -> Policy:
     return read_policy_pdf(target)
 
 
+_PUBLIC_RULES_HEADING = re.compile(r"(?m)^[ \t]*ПРАВИЛА\s+(?:(?:ДОБРОВОЛЬНОГО\s+)?СТРАХОВАНИЯ|КАСКО|ОСАГО|ДМС)\b")
+
+
+def is_rules_document(document: Policy) -> bool:
+    return bool(_PUBLIC_RULES_HEADING.search(document.pages[0].text[:1500]))
+
+
 def rule_reference(policy: Policy) -> tuple[bool, str | None]:
     references = [part.text for part in policy.clause_fragments if _RULES_REFERENCE.search(part.text)]
     editions = {edition for text in references for edition in _EDITION.findall(text)}

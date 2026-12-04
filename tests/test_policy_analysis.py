@@ -4,6 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from gigachat.exceptions import AuthenticationError
+
 from policy_analysis.agent.verdict_agent import run_agent
 from policy_analysis.analysis import RequestError, analyze, read_uploaded_policy
 from policy_analysis.citations import attach_citations
@@ -120,6 +122,33 @@ class PolicyAnalysisTests(unittest.TestCase):
         unknown = run_agent("hail", "Град повредил машину.", clauses, Model(["confirmed"]), ask_questions=True)
         self.assertEqual(unknown["status"], "insufficient_evidence")
         self.assertIn("дата", unknown["question"].lower())
+
+    def test_rules_without_an_individual_policy_cannot_decide_a_claim(self):
+        rules = policy_with_pages(
+            "УТВЕРЖДЕНЫ\nПРАВИЛА\nСТРАХОВАНИЯ СРЕДСТВ НАЗЕМНОГО ТРАНСПОРТА",
+            "2.1. Угон не покрывается, если водитель оставил ключи в машине.",
+        )
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=rules):
+            result = analyze({"facts": "Машину угнали с ключами внутри."}, lambda: Model(["confirmed"], "theft"))
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertEqual(result["event_id"], "theft")
+        self.assertIsNone(result["verdict"])
+        self.assertIn("полис", result["message"].casefold())
+
+    def test_invalid_gigachat_credentials_are_reported_separately(self):
+        policy = policy_with_pages("2.1. Угон покрывается.")
+
+        class UnauthorizedModel:
+            def invoke(self, messages):
+                raise AuthenticationError("https://example.test/", 401, None, None)
+
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            for payload in ({"facts": "Машину угнали."}, {"facts": "Машину угнали.", "event_id": "theft"}):
+                with self.subTest(payload=payload):
+                    with self.assertRaises(RequestError) as error:
+                        analyze(payload, UnauthorizedModel)
+                    self.assertEqual(error.exception.status, 503)
+                    self.assertIn("GIGACHAT_CREDENTIALS", str(error.exception))
 
     def test_missing_or_wrong_rules_prevent_verdict(self):
         policy = policy_with_pages("1. Применяются правила редакции 1.\n2. Угон покрывается.")

@@ -26,16 +26,17 @@ def _contract_pdf(source):
 
 
 class EvidenceModel:
-    def __init__(self, case, answer):
+    def __init__(self, case, answer, search_query=None):
         self.case = case
         self.answer = answer
         self.calls = 0
+        self.search_query = search_query
 
     def invoke(self, messages):
         self.calls += 1
         clause, page, quote = self.case
         if self.calls == 1:
-            data = {"event_id": "document_question"}
+            data = {"event_id": "document_question", "search_query": self.search_query}
         else:
             request = json.loads(messages[-1].content)
             if self.calls == 2:
@@ -52,13 +53,13 @@ class EvidenceModel:
 
 @unittest.skipUnless(_CORPUS, "Укажите INSURANCE_FULL_PDF_DIR по инструкции в tests/README.md")
 class FullPdfTests(unittest.TestCase):
-    def check_answer(self, filename, fingerprint, pages, question, case, answer, wrong_answer, *, section=False):
+    def check_answer(self, filename, fingerprint, pages, question, case, answer, wrong_answer, *, section=False, search_query=None):
         source = (Path(_CORPUS) / filename).read_bytes()
         self.assertEqual(sha256(source).hexdigest(), fingerprint)
         content = _contract_pdf(source) if section else source
         self.assertEqual(len(PdfReader(BytesIO(content)).pages), pages)
         payload = {"filename": filename, "pdf_base64": base64.b64encode(content).decode(), "facts": question}
-        model = EvidenceModel(case, answer)
+        model = EvidenceModel(case, answer, search_query)
         result = analyze(payload, lambda: model)
         self.assertEqual(result["status"], "answered", result)
         citation, = result["citations"]
@@ -66,7 +67,7 @@ class FullPdfTests(unittest.TestCase):
         self.assertEqual(" ".join(citation["quote"].split()), case[2])
         self.assertEqual(model.calls, 3)
 
-        model = EvidenceModel(case, wrong_answer)
+        model = EvidenceModel(case, wrong_answer, search_query)
         result = analyze(payload, lambda: model)
         self.assertEqual(result["status"], "insufficient_evidence", result)
         self.assertEqual(model.calls, 2)
@@ -87,6 +88,16 @@ class FullPdfTests(unittest.TestCase):
             ("9.2.5", 15, "В течение 5 календарных дней с момента наступления события по имущественному страхованию"),
             "В течение 5 календарных дней с момента события по имущественному страхованию.",
             "В течение 5 рабочих дней с момента события по имущественному страхованию.",
+        )
+
+    def test_application_period_is_retrieved_when_the_question_also_describes_damage(self):
+        self.check_answer(
+            "kasko-rules.pdf", "9a99eb09e431293542bea4ec47ce9339d686e0ede41dc539fe676c5b6d78bc99", 35,
+            "Куда и когда писать в страховую, если на машину дерево упало? Мне нужен именно срок подачи письменного заявления.",
+            ("9.2.5", 15, "В течение 5 календарных дней с момента наступления события по имущественному страхованию"),
+            "В течение 5 календарных дней с момента события по имущественному страхованию.",
+            "В течение 5 рабочих дней с момента события по имущественному страхованию.",
+            search_query="срок подачи письменного заявления в страховую при падении дерева на машину",
         )
 
     def test_review_period_in_dms_rules(self):

@@ -151,7 +151,27 @@ class DocumentQuestionsTests(unittest.TestCase):
         model = DocumentModel(lambda data: {"status": "insufficient_evidence"}, "unsupported")
         result = self.send("У меня вчера сгорела машина. Будет ли выплата?", model)
         self.assertIn("вида события", result["message"])
-        self.assertEqual(len(model.calls), 2)
+        self.assertEqual(len(model.calls), 1)
+
+    def test_claim_follow_up_cannot_bypass_the_unsupported_event_check(self):
+        model = DocumentModel(None, "unsupported")
+        payload = {
+            "facts": "Капот заломан, причину пока не понимаю. Можно через каско?",
+            "clarifications": [{"question": "Что именно произошло с автомобилем?",
+                                "answer": "В меня на перекрёстке въехала другая машина."}],
+        }
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=self.policy):
+            result = analyze(payload, lambda: model)
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertIn("вида события", result["message"])
+        self.assertEqual(len(model.calls), 1)
+
+    def test_specific_payout_ask_cannot_get_a_document_answer_from_general_rules(self):
+        self.policy = policy_with_pages("ПРАВИЛА СТРАХОВАНИЯ КАСКО", "3.2. Покрывается ущерб от столкновения.")
+        model = DocumentModel(None, "document_question")
+        result = self.send("Сосед въехал в бампер на парковке. Это выплатят?", model)
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertEqual(len(model.calls), 1)
 
     def test_expanded_search_query_locates_clause_without_rewording_question(self):
         self.policy = policy_with_pages(
@@ -184,6 +204,28 @@ class DocumentQuestionsTests(unittest.TestCase):
         )
         self.assertIn("б) документ", policy.clause_fragments[0].text)
         self.assertEqual(policy.clause_fragments[0].source.clause_number, "3.1")
+
+    def test_effective_date_question_includes_entry_into_force_clause(self):
+        policy = policy_with_pages(
+            "6.4. Договор вступает в силу после уплаты страховой премии.",
+            "\n".join(f"8.{i}. Правила определяют действие договора страхования и момент произошедшего события." for i in range(1, 25)),
+        )
+        passages = _ranked_fragments(policy, "С какого момента начинается действие страхования по правилам?")
+        self.assertIn("6.4", [fragment.source.clause_number for fragment in passages.values()])
+
+    def test_model_filter_is_explained_without_an_http_error(self):
+        model = DocumentModel(None)
+        invoke = model.invoke
+
+        def filter_answer(messages):
+            if model.calls:
+                return SimpleNamespace(content="Запрос остановлен фильтром.", response_metadata={"finish_reason": "blacklist"})
+            return invoke(messages)
+
+        model.invoke = filter_answer
+        result = self.send("Что написано о хищении?", model)
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertIn("фильтр", result["message"].casefold())
 
     def test_questions_find_contract_terms_with_different_wording(self):
         policy = policy_with_pages(
