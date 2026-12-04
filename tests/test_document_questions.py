@@ -42,6 +42,19 @@ class DocumentQuestionsTests(unittest.TestCase):
         with patch("policy_analysis.analysis.read_uploaded_policy", return_value=self.policy):
             return analyze({"facts": question}, lambda: model)
 
+    def test_question_about_notice_under_a_specific_clause_stays_document_question(self):
+        self.policy = policy_with_pages("11.2.6. Если найдено транспортное средство, необходимо сообщить страховщику.")
+
+        def answer(data):
+            passage = data["passages"][0]
+            return {"status": "answered", "answer": "Нужно сообщить страховщику, что ТС найдено.",
+                    "citations": [{"index": passage["index"], "quote": passage["text"]}]}
+
+        result = self.send("Если машину нашли, что по пункту 11.2.6 нужно сообщить страховщику?",
+                           DocumentModel(answer, "theft"))
+        self.assertEqual(result["status"], "answered")
+        self.assertIsNone(result["verdict"])
+
     def test_deadline_is_answered_from_pdf_without_rule_edition(self):
         def answer(data):
             passage = next(p for p in data["passages"] if p["clause_number"] == "2.2")
@@ -158,7 +171,7 @@ class DocumentQuestionsTests(unittest.TestCase):
         payload = {
             "facts": "Капот заломан, причину пока не понимаю. Можно через каско?",
             "clarifications": [{"question": "Что именно произошло с автомобилем?",
-                                "answer": "В меня на перекрёстке въехала другая машина."}],
+                                "answer": "Машина сгорела в гараже."}],
         }
         with patch("policy_analysis.analysis.read_uploaded_policy", return_value=self.policy):
             result = analyze(payload, lambda: model)

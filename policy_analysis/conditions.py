@@ -7,12 +7,15 @@ from datetime import date
 _DATE = r"(?:\d{1,2}[./]\d{1,2}[./]\d{4}|\d{4}-\d{2}-\d{2})"
 _AMOUNT = r"[0-9]+(?:[ \u00a0\u202f][0-9]{3})*"
 _RUBLES = r"(?:руб(?:\.|л\w*)?(?!\w)|₽)"
+_GLOBAL_PERIOD_LABEL = r"\bсрок\s+и\s+территория\b"
 _PERIOD_LABEL = (
     r"\b(?:(?:срок|период)\s+действия(?:\s+(?:договора|полиса|страхования|покрытия))?"
     r"|(?:договор|полис|страхование|покрытие)\s+действует)"
+    rf"|{_GLOBAL_PERIOD_LABEL}"
 )
 _PERIOD = re.compile(
-    rf"{_PERIOD_LABEL}\s*[:—–-]?\s*(?:с\s+)?(?P<start>{_DATE})\s+(?P<boundary>по|до)\s+"
+    rf"(?:{_PERIOD_LABEL})\s*[:—–-]?\s*(?:с\s+)?(?P<start>{_DATE})"
+    rf"(?P<boundary>\s+(?:по|до)\s+|\s*[—–-]\s*)"
     rf"(?P<end>{_DATE})\b(?!\s*(?:в\s+)?\d{{1,2}}:\d{{2}})(?:\s+(?P<inclusive>включительно))?",
     re.IGNORECASE,
 )
@@ -26,10 +29,15 @@ _LOSS = re.compile(
     rf"\s*[:—–-]?\s*({_AMOUNT})\s*{_RUBLES}(?!\s*(?:или|либо|,?\s*а\s+))",
     re.IGNORECASE,
 )
-_DATE_ANSWER = re.compile(_DATE)
-_LOSS_ANSWER = re.compile(rf"({_AMOUNT})(?:\s*{_RUBLES})?", re.IGNORECASE)
+_DATE_ANSWER = re.compile(rf"(?:это\s+было\s+)?(?P<value>{_DATE})\.?", re.IGNORECASE)
+_LOSS_ANSWER = re.compile(
+    rf"(?:(?:ущерб(?:\s+составил)?|ремонт\s+стоит|стоимость\s+ремонта)\s*[:—–-]?\s*)?"
+    rf"(?P<amount>{_AMOUNT})(?:\s*(?P<thousands>тыс(?:\.|яч(?:а|и)?)?))?(?:\s*{_RUBLES})?\.?",
+    re.IGNORECASE,
+)
 _DEDUCTIBLE_TYPE = re.compile(r"\b(?P<kind>безусловная|условная)\s+франшиза\b", re.IGNORECASE)
 PERIOD_LABEL = re.compile(_PERIOD_LABEL, re.IGNORECASE)
+GLOBAL_PERIOD_LABEL = re.compile(_GLOBAL_PERIOD_LABEL, re.IGNORECASE)
 DATE_QUESTION = "Какова дата страхового события (ДД.ММ.ГГГГ)?"
 LOSS_QUESTION = "Какова сумма ущерба в рублях?"
 
@@ -50,7 +58,7 @@ def period_from_text(text: str) -> tuple[str, str, bool] | None:
         start, end = _date(match["start"]), _date(match["end"])
         if start is not None and end is not None and start <= end:
             periods.add((start.isoformat(), end.isoformat(),
-                         match["boundary"].casefold() == "по" or match["inclusive"] is not None))
+                         match["boundary"].strip().casefold() == "по" or match["inclusive"] is not None))
     return next(iter(periods)) if len(periods) == 1 else None
 
 
@@ -66,11 +74,12 @@ def read_case_facts(text: str, clarifications=()) -> dict:
     for turn in clarifications:
         answer = turn["answer"].strip()
         if turn["question"].strip() == DATE_QUESTION:
-            if _DATE_ANSWER.fullmatch(answer):
-                dates = {_date(answer)}
+            if match := _DATE_ANSWER.fullmatch(answer):
+                dates = {_date(match["value"])}
         elif turn["question"].strip() == LOSS_QUESTION:
             if match := _LOSS_ANSWER.fullmatch(answer):
-                losses = {int("".join(match[1].split()))}
+                amount = int("".join(match["amount"].split()))
+                losses = {amount * (1000 if match["thousands"] else 1)}
     return {
         "event_date": next(iter(dates)) if len(dates) == 1 else None,
         "loss_rub": next(iter(losses)) if len(losses) == 1 else None,

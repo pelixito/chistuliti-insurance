@@ -37,6 +37,44 @@ class Model:
 
 
 class PolicyAnalysisTests(unittest.TestCase):
+    def test_collision_clarification_uses_the_same_claim_and_original_period(self):
+        policy = policy_with_pages(
+            "Срок и территория 15.12.2026–14.12.2027, Российская Федерация. Покрытие включает хищение.",
+            "2.1. Ущерб покрывается при столкновении с другим автомобилем.",
+        )
+        payload = {"facts": "С машиной что-то случилось, можно проверить по каско?"}
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            first = analyze(payload, lambda: Model([], "unclear"))
+            self.assertEqual(first["question"], "Что именно произошло с автомобилем?")
+            payload["clarifications"] = [{"question": first["question"],
+                                           "answer": "В меня на перекрёстке въехала другая машина."}]
+            second = analyze(payload, lambda: Model(["confirmed"], "unsupported"))
+            self.assertEqual(second["event_id"], "accident")
+            self.assertEqual(second["question"], DATE_QUESTION)
+            payload["event_id"] = second["event_id"]
+            payload["clarifications"].append({"question": second["question"], "answer": "Это было 20.12.2026."})
+            result = analyze(payload, lambda: Model(["confirmed"]))
+        self.assertEqual(result["verdict"]["outcome"], "payout")
+        self.assertEqual(result["verdict"]["source"]["clause_number"], "2.1")
+
+    def test_negated_collision_is_not_forced_into_accident(self):
+        policy = policy_with_pages("2.1. Ущерб покрывается при ДТП.")
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            result = analyze({"facts": "Я не попал в ДТП, причина повреждения неизвестна."}, lambda: Model([], "unclear"))
+        self.assertIsNone(result["verdict"])
+        self.assertIn("Что именно", result["question"])
+
+    def test_hail_clarification_accepts_whole_thousands_in_a_natural_answer(self):
+        policy = policy_with_pages("2.1. Покрывается ущерб от града. Безусловная франшиза 15 000 руб.")
+        payload = {"facts": "Машину побило градом.", "event_id": "hail"}
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            first = analyze(payload, lambda: Model(["confirmed"]))
+            self.assertEqual(first["question"], LOSS_QUESTION)
+            payload["clarifications"] = [{"question": first["question"], "answer": "Ремонт стоит 40 тысяч рублей."}]
+            result = analyze(payload, lambda: Model(["confirmed"]))
+        self.assertEqual(result["verdict"]["outcome"], "payout")
+        self.assertEqual(result["verdict"]["deductible_rub"], 15_000)
+
     def test_isolated_clause_number_starts_its_own_section(self):
         policy = policy_with_pages(
             "2.1. Покрывается ущерб от града при условии",
@@ -125,6 +163,7 @@ class PolicyAnalysisTests(unittest.TestCase):
 
     def test_rules_without_an_individual_policy_cannot_decide_a_claim(self):
         rules = policy_with_pages(
+            "",
             "УТВЕРЖДЕНЫ\nПРАВИЛА\nСТРАХОВАНИЯ СРЕДСТВ НАЗЕМНОГО ТРАНСПОРТА",
             "2.1. Угон не покрывается, если водитель оставил ключи в машине.",
         )

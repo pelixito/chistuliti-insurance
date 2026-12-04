@@ -56,7 +56,8 @@ _PUBLIC_RULES_HEADING = re.compile(r"(?m)^[ \t]*ПРАВИЛА\s+(?:(?:ДОБР�
 
 
 def is_rules_document(document: Policy) -> bool:
-    return bool(_PUBLIC_RULES_HEADING.search(document.pages[0].text[:1500]))
+    first_text = next((page.text for page in document.pages if page.text.strip()), "")
+    return bool(_PUBLIC_RULES_HEADING.search(first_text[:1500]))
 
 
 def rule_reference(policy: Policy) -> tuple[bool, str | None]:

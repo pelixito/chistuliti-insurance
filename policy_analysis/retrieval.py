@@ -5,15 +5,18 @@ from collections import defaultdict
 from dataclasses import replace
 
 from .clause_references import _CLAUSE_HEADING, _SENTENCE_BREAK
-from .conditions import PERIOD_LABEL, deductible_type, period_from_text
+from .conditions import GLOBAL_PERIOD_LABEL, PERIOD_LABEL, deductible_type, period_from_text
 from .models import ClauseFragment, Policy, SourceReference
 
 _EVENTS = {
+    "accident": re.compile(r"\b(?:дтп|дорожно[-\s]+транспортн\w+\s+происшеств\w*"
+                           r"|столкновени\w*|наезд\w*)\b", re.IGNORECASE),
     "hail": re.compile(r"\bград(?:а|ом|у|е)?\b", re.IGNORECASE),
     "wear": re.compile(r"\bизнос\w*", re.IGNORECASE),
     "theft": re.compile(r"\b(?:угон|угна|хищ|похищ|краж)\w*", re.IGNORECASE),
 }
-SUPPORTED_EVENTS = tuple(_EVENTS)
+# Износ остаётся признаком исключения при подборе фрагментов полиса.
+SUPPORTED_EVENTS = ("theft", "accident", "hail")
 _EXCLUSION = re.compile(
     r"\b(?:не\s+покрыва\w+|не\s+явля\w+\s+страхов\w+\s+случа\w+"
     r"|исключ[её]н(?:о|а|ы)?|исключа(?:ется|ются)|не\s+возмеща\w*"
@@ -91,7 +94,7 @@ def _matching_clauses(
     for fragments in groups.values():
         text = "\n".join(fragment.text for fragment in fragments)
         mentions_period = PERIOD_LABEL.search(text)
-        if mentions_period and not any(rx.search(text) for rx in _EVENTS.values()):
+        if mentions_period and (GLOBAL_PERIOD_LABEL.search(text) or not any(rx.search(text) for rx in _EVENTS.values())):
             if period := period_from_text(text):
                 general_periods[period] = fragments
             else:
