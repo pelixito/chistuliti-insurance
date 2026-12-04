@@ -81,6 +81,54 @@ class DocumentQuestionsTests(unittest.TestCase):
         self.assertEqual(result["citations"][0]["source"]["document_kind"], "rules")
         self.assertIsNone(result["verdict"])
 
+    def test_notification_question_is_not_a_theft_claim(self):
+        self.policy = policy_with_pages("11.2.6. Если известен адрес найденного ТС, сообщите страховщику незамедлительно.")
+
+        class NoticeModel:
+            def invoke(self, messages):
+                content = messages[-1].content
+                if not content.startswith("{"):
+                    response = {"event_id": "theft"}
+                else:
+                    data = json.loads(content)
+                    response = {"supported": True} if "quotes" in data else {
+                        "status": "answered", "answer": "Нужно сообщить страховой сразу.",
+                        "citations": [{"index": 0, "quote": data["passages"][0]["text"]}],
+                    }
+                return SimpleNamespace(content=json.dumps(response, ensure_ascii=False))
+
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=self.policy):
+            result = analyze({"facts": "Машину уже нашли, но её не вернули. Мне ждать или надо что-то сделать со страховой по этому документу?"},
+                             NoticeModel)
+        self.assertEqual(result["status"], "answered")
+        self.assertEqual(result["citations"][0]["source"]["clause_number"], "11.2.6")
+
+    def test_document_question_during_a_pending_date_keeps_the_claim(self):
+        self.policy = policy_with_pages("3.1. Страхователю нужно подать заявление и паспорт.")
+        payload = {"facts": "Мою машину угнали со стоянки.", "event_id": "theft",
+                   "pending_question": "Какова дата страхового события (ДД.ММ.ГГГГ)?",
+                   "message": "Какие документы нужно принести?"}
+        requests = []
+
+        class DocumentDetourModel:
+            def invoke(self, messages):
+                data = json.loads(messages[-1].content)
+                requests.append(data)
+                if "passages" in data:
+                    response = {"status": "answered", "answer": "Заявление и паспорт.",
+                                "citations": [{"index": 0, "quote": data["passages"][0]["text"]}]}
+                else:
+                    response = {"supported": True}
+                return SimpleNamespace(content=json.dumps(response, ensure_ascii=False))
+
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=self.policy):
+            result = analyze(payload, DocumentDetourModel)
+        self.assertEqual(result["status"], "answered")
+        self.assertNotIn("case_state", result)
+        self.assertEqual(requests[0]["question"], payload["message"])
+        self.assertIn("угнали", requests[0]["incident_context"])
+        self.assertEqual(len(requests), 2)
+
     def test_deadline_is_answered_from_pdf_without_rule_edition(self):
         def answer(data):
             passage = next(p for p in data["passages"] if p["clause_number"] == "2.2")
@@ -265,6 +313,22 @@ class DocumentQuestionsTests(unittest.TestCase):
         result = self.send("Что написано о хищении?", model)
         self.assertEqual(result["status"], "insufficient_evidence")
         self.assertIn("фильтр", result["message"].casefold())
+
+    def test_filtered_procedure_question_returns_local_evidence_without_a_verdict(self):
+        self.policy = policy_with_pages(
+            "11.2.6. Незамедлительно сообщить страховщику, если стало известно местонахождение похищенного автомобиля.",
+            "12.1. Страховая премия оплачивается до начала периода страхования.",
+        )
+        class FilteredNoticeModel:
+            def invoke(self, messages):
+                content = messages[-1].content
+                if not content.startswith("{"):
+                    return SimpleNamespace(content='{"event_id": "theft"}')
+                return SimpleNamespace(content="", response_metadata={"finish_reason": "blacklist"})
+        result = self.send("Машину уже нашли. Мне ждать или надо сообщить страховой?", FilteredNoticeModel())
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertIsNone(result["verdict"])
+        self.assertIn("11.2.6", [item["source"]["clause_number"] for item in result["citations"]])
 
     def test_questions_find_contract_terms_with_different_wording(self):
         policy = policy_with_pages(

@@ -391,6 +391,10 @@ function openChat(chat) {
   target.focus();
 }
 
+function activeCase(chat) {
+  return chat?.caseAnalysis ?? chat?.pendingAnalysis;
+}
+
 function renderChat() {
   const chat = currentChat;
   const history = chat?.messages ?? [];
@@ -436,10 +440,11 @@ function renderChat() {
   attachRules.textContent = chat?.activeRulesId ? "Заменить PDF правил" : "Приложить PDF правил";
   retryAnalysis.hidden = !chat?.retryAnalysis || chat.needsRules;
   retryAnalysis.disabled = busy || uploading;
-  newAnalysis.hidden = !(chat?.pendingAnalysis || chat?.retryAnalysis);
+  newAnalysis.hidden = !(activeCase(chat) || chat?.retryAnalysis);
   newAnalysis.disabled = busy || uploading;
   sendButton.disabled = busy || uploading;
-  question.placeholder = chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : "Задайте вопрос о договоре или опишите событие…";
+  question.placeholder = activeCase(chat)?.question ? "Ответьте на уточнение или задайте другой вопрос…"
+    : "Задайте вопрос о договоре или опишите событие…";
   question.setAttribute("aria-label", question.placeholder);
   privacyText.textContent = canSend && connectedMode
     ? "Описание события, уточнения и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
@@ -476,25 +481,13 @@ async function sendQuestion(text) {
   const chat = currentChat;
   const cleaned = text.trim();
   if (!cleaned || activeRequests.has(chat?.id) || rulesUploads.has(chat?.id) || !connectedMode || !chat?.file) return;
-  const pending = chat.pendingAnalysis;
-  const input = pending ? {
-    ...pending.input,
-    clarifications: [...(pending.input.clarifications || []), { question: pending.question, answer: cleaned }],
-  } : { facts: cleaned };
-  const length = (input.clarifications || []).reduce(
-    (total, turn) => total + Array.from(turn.question).length + Array.from(turn.answer).length,
-    Array.from(input.facts).length,
-  );
-  if (length > 4000) {
-    question.setCustomValidity("Описание и уточнения слишком длинные. Сократите ответ или начните новый случай.");
-    question.reportValidity();
-    return;
-  }
+  const currentCase = activeCase(chat);
+  const input = currentCase ? { ...currentCase.input, message: cleaned, pending_question: currentCase.question }
+    : { facts: cleaned };
 
   chat.messages.push({ role: "user", text: cleaned });
   question.value = "";
   updateComposer();
-  delete chat.pendingAnalysis;
   await requestAnalysis(chat, input);
 }
 
@@ -525,10 +518,13 @@ async function requestAnalysis(chat, input) {
   }
   activeRequests.delete(chat.id);
   if (chat.file === file && chat.messages === history) {
-    const eventInput = result.event_id ? { ...input, event_id: result.event_id } : input;
     delete chat.retryAnalysis;
-    if (result.question) chat.pendingAnalysis = { input: eventInput, question: result.question };
-    if (result.retryable || result.requires_rules) chat.retryAnalysis = eventInput;
+    if (Object.hasOwn(result, "case_state")) {
+      delete chat.pendingAnalysis;
+      if (result.case_state) chat.caseAnalysis = result.case_state;
+      else delete chat.caseAnalysis;
+    }
+    if (result.retryable || result.requires_rules) chat.retryAnalysis = result.case_state?.input ?? input;
     if (result.requires_rules) chat.needsRules = true;
     history.push(assistantReply(result));
     void save("policies", chat);
@@ -564,6 +560,7 @@ retryAnalysis.addEventListener("click", () => {
 newAnalysis.addEventListener("click", () => {
   const chat = currentChat;
   if (!chat || activeRequests.has(chat.id) || rulesUploads.has(chat.id)) return;
+  delete chat.caseAnalysis;
   delete chat.pendingAnalysis;
   delete chat.retryAnalysis;
   delete chat.needsRules;
@@ -643,6 +640,7 @@ byId("category-form").addEventListener("submit", (event) => {
   chat.fileName = pendingFile.name;
   delete chat.practice;
   delete chat.messages;
+  delete chat.caseAnalysis;
   delete chat.pendingAnalysis;
   delete chat.retryAnalysis;
   chats.set(chat.id, chat);

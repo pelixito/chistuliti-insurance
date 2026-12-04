@@ -75,6 +75,37 @@ class PolicyAnalysisTests(unittest.TestCase):
         self.assertEqual(result["verdict"]["outcome"], "payout")
         self.assertEqual(result["verdict"]["deductible_rub"], 15_000)
 
+    def test_date_reply_resumes_the_pending_case_without_intent_call(self):
+        policy = policy_with_pages("1.1. Договор действует с 01.01.2026 по 31.12.2026.",
+                                   "2.1. Угон покрывается.")
+        payload = {"facts": "Мою машину угнали.", "event_id": "theft", "pending_question": DATE_QUESTION,
+                   "message": "Это было 20.12.2026."}
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            result = analyze(payload, lambda: Model(["confirmed"]))
+        self.assertEqual(result["verdict"]["outcome"], "payout")
+        self.assertEqual(result["case_state"]["input"]["clarifications"],
+                         [{"question": DATE_QUESTION, "answer": payload["message"]}])
+
+    def test_new_case_replaces_old_case_facts(self):
+        policy = policy_with_pages("2.1. Покрывается ущерб от града.")
+        payload = {"facts": "Мою машину угнали.", "event_id": "theft", "pending_question": DATE_QUESTION,
+                   "message": "А у меня другой случай: машину побило градом."}
+        seen = []
+        class CaseModel:
+            def invoke(self, messages):
+                data = json.loads(messages[-1].content)
+                seen.append(data)
+                if "required_clause_indices" in data:
+                    reply = {"facts": [{"clause_index": 0, "status": "confirmed", "fact": "Град подтверждён."}]}
+                else:
+                    reply = {"kind": "new_case", "event_id": "hail"}
+                return SimpleNamespace(content=json.dumps(reply, ensure_ascii=False))
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            result = analyze(payload, CaseModel)
+        self.assertEqual(result["verdict"]["outcome"], "payout")
+        self.assertEqual(result["case_state"]["input"], {"facts": payload["message"], "event_id": "hail"})
+        self.assertEqual(seen[-1]["facts"], payload["message"])
+
     def test_isolated_clause_number_starts_its_own_section(self):
         policy = policy_with_pages(
             "2.1. Покрывается ущерб от града при условии",
