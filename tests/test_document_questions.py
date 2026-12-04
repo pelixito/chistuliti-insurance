@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from policy_analysis.analysis import analyze
+from policy_analysis.document_questions import _ranked_fragments
 from test_retrieval import policy_with_pages
 
 
@@ -71,6 +72,21 @@ class DocumentQuestionsTests(unittest.TestCase):
         self.assertEqual(result["status"], "insufficient_evidence")
         self.assertNotIn("90", result["message"])
 
+    def test_list_marker_variants_preserve_the_original_quote(self):
+        self.policy = policy_with_pages(
+            "3.1. Выгодоприобретатель представляет:\n"
+            "а) заявление о выплате;\nб) документ, удостоверяющий личность;\nв) подтверждение страхового случая."
+        )
+        model = DocumentModel(lambda data: {"status": "answered", "answer": "Заявление, удостоверение личности и подтверждение.", "citations": [
+            {"index": data["passages"][0]["index"],
+             "quote": "Выгодоприобретатель представляет:\na) заявление о выплате;\nb) документ, удостоверяющий личность;\nc) подтверждение страхового случая."},
+        ]})
+        result = self.send("Какие документы нужны для выплаты?", model)
+        self.assertEqual(result["status"], "answered")
+        quote, = result["citations"]
+        self.assertIn("а) заявление", quote["quote"])
+        self.assertIn("б) документ", quote["quote"])
+
     def test_claim_still_checks_linked_rules(self):
         model = DocumentModel(None, "theft")
         result = self.send("Автомобиль угнали, выплатят ли мне?", model)
@@ -83,3 +99,31 @@ class DocumentQuestionsTests(unittest.TestCase):
         result = self.send("Какой перечень рисков в неназванных Правилах страхования?", model)
         self.assertEqual(result["status"], "insufficient_evidence")
         self.assertIn("в загруженном договоре", result["message"].lower())
+
+    def test_application_checklist_keeps_its_clause_number(self):
+        policy = policy_with_pages(
+            "3.1. При наступлении страхового случая,\n"
+            "Выгодоприобретателем представляется:\n"
+            "а) заявление о выплате;\nб) документ, удостоверяющий личность.\n"
+            "3.2. Наследники представляют свои документы."
+        )
+        self.assertIn("б) документ", policy.clause_fragments[0].text)
+        self.assertEqual(policy.clause_fragments[0].source.clause_number, "3.1")
+
+    def test_questions_find_contract_terms_with_different_wording(self):
+        policy = policy_with_pages(
+            "1.1. Страховщик возмещает вред жизни, здоровью или имуществу третьих лиц в пределах 1 000 000 рублей.\n"
+            "1.2. Объектом страхования являются имущественные интересы страхователя.\n"
+            "3.1. К заявлению о выплате прилагаются паспорт и подтверждающие сведения.\n"
+            "3.2. При обращении наследников предъявляется свидетельство о смерти.\n"
+            "3.3. Выгодоприобретатель предоставляет страховой полис.\n"
+            + "\n".join(f"6.{i}. В этом документе правила возмещения ущерба изложены в другом документе."
+                        for i in range(1, 26))
+        )
+        for question, clauses in [
+            ("что застраховано в этом докуметне", {"1.1", "1.2"}),
+            ("какие документы необходимо заполнить для возмещения ущерба", {"3.1", "3.2", "3.3"}),
+        ]:
+            with self.subTest(question=question):
+                passages = _ranked_fragments(policy, question)
+                self.assertTrue(clauses <= {p.source.clause_number for p in passages.values()})
