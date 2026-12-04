@@ -9,15 +9,16 @@ from test_retrieval import policy_with_pages
 
 
 class DocumentModel:
-    def __init__(self, answer, event_id="document_question"):
+    def __init__(self, answer, event_id="document_question", search_query=None):
         self.answer = answer
         self.event_id = event_id
+        self.search_query = search_query
         self.calls = []
 
     def invoke(self, messages):
         self.calls.append(messages)
         if len(self.calls) == 1:
-            data = {"event_id": self.event_id}
+            data = {"event_id": self.event_id, "search_query": self.search_query}
         else:
             data = self.answer(json.loads(messages[-1].content))
         return SimpleNamespace(content=json.dumps(data, ensure_ascii=False))
@@ -72,6 +73,23 @@ class DocumentQuestionsTests(unittest.TestCase):
         self.assertEqual(result["status"], "insufficient_evidence")
         self.assertNotIn("90", result["message"])
 
+    def test_exact_quote_recovers_its_source_when_the_model_uses_the_wrong_index(self):
+        model = DocumentModel(lambda data: {"status": "answered", "answer": "Срок составляет 10 рабочих дней.",
+                                            "citations": [{"index": 999, "quote": "в течение 10 рабочих дней"}]})
+        result = self.send("Какой срок выплаты?", model)
+        self.assertEqual(result["status"], "answered")
+        self.assertEqual(result["citations"][0]["source"]["clause_number"], "2.2")
+
+    def test_wrong_index_cannot_be_recovered_from_an_ambiguous_quote(self):
+        self.policy = policy_with_pages(
+            "2.2. Страховщик выплачивает возмещение в течение 10 рабочих дней.",
+            "3.1. Страхователь предоставляет документы в течение 10 рабочих дней.",
+        )
+        model = DocumentModel(lambda data: {"status": "answered", "answer": "Срок составляет 10 рабочих дней.",
+                                            "citations": [{"index": 999, "quote": "в течение 10 рабочих дней"}]})
+        result = self.send("Какой срок выплаты?", model)
+        self.assertEqual(result["status"], "insufficient_evidence")
+
     def test_list_marker_variants_preserve_the_original_quote(self):
         self.policy = policy_with_pages(
             "3.1. Выгодоприобретатель представляет:\n"
@@ -93,6 +111,44 @@ class DocumentQuestionsTests(unittest.TestCase):
         self.assertEqual(result["status"], "insufficient_evidence")
         self.assertIn("редакцию", result["message"])
         self.assertEqual(len(model.calls), 1)
+
+    def test_colloquial_question_gets_pdf_answer_even_if_routed_as_unsupported(self):
+        self.policy = policy_with_pages(
+            "4.2. За просрочку выплаты страхового возмещения начисляется пеня 0,05 % за каждый день просрочки."
+        )
+
+        def answer(data):
+            passage = data["passages"][0]
+            return {"status": "answered", "answer": "Пеня 0,05 % за день.",
+                    "citations": [{"index": passage["index"], "quote": passage["text"]}]}
+
+        for event_id in ("unsupported", "unclear"):
+            with self.subTest(event_id=event_id):
+                result = self.send("что будет если просрочить выплату", DocumentModel(answer, event_id))
+                self.assertEqual(result["status"], "answered")
+                self.assertEqual(result["citations"][0]["source"]["clause_number"], "4.2")
+
+    def test_unsupported_claim_without_a_document_answer_stays_unsupported(self):
+        model = DocumentModel(lambda data: {"status": "insufficient_evidence"}, "unsupported")
+        result = self.send("У меня вчера сгорела машина. Будет ли выплата?", model)
+        self.assertIn("вида события", result["message"])
+        self.assertEqual(len(model.calls), 2)
+
+    def test_expanded_search_query_locates_clause_without_rewording_question(self):
+        self.policy = policy_with_pages(
+            "4.2. Пеня за просрочку выплаты страхового возмещения составляет 0,05 процента за день.\n"
+            + "\n".join(f"6.{i}. Страховая заплатит позже срока внесения дополнительного взноса." for i in range(1, 26))
+        )
+        question = "а если страховая заплатит позже срока"
+
+        def answer(data):
+            self.assertEqual(data["question"], question)
+            passage = next(p for p in data["passages"] if p["clause_number"] == "4.2")
+            return {"status": "answered", "answer": "Договор предусматривает пеню.",
+                    "citations": [{"index": passage["index"], "quote": passage["text"]}]}
+
+        result = self.send(question, DocumentModel(answer, search_query="пеня просрочка выплаты страхового возмещения"))
+        self.assertEqual(result["status"], "answered")
 
     def test_missing_answer_does_not_invent_external_rules(self):
         model = DocumentModel(lambda data: {"status": "insufficient_evidence", "answer": None, "citations": []})
