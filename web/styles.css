@@ -303,3 +303,22 @@ dialog select { appearance: none; padding-right: 35px; background-image: url("da
   .card-title { margin-inline: 16px; font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) { .card-art { transition: none; } }
+.rules-dialog {
+  width: min(680px, calc(100vw - 32px));
+  max-height: 85dvh;
+  overflow: auto;
+}
+
+.rules-results {
+  padding-inline-start: 1.5rem;
+}
+
+.rules-results li {
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.rules-results blockquote {
+  margin: .4rem 0;
+  white-space: pre-wrap;
+}

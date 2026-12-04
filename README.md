@@ -25,3 +25,17 @@ python -m policy_analysis.web
 
 - [web/](web/) — страницы, стили, JavaScript и изображения.
 - [policy_analysis/](policy_analysis/) — веб-сервер, парсер PDF, подбор условий и агент.
+
+## Поиск по публичным правилам
+
+В «Моих полисах» откройте «Поиск по правилам» в боковой панели. Поиск работает по публичным документам КАСКО, ОСАГО и ДМС. Найденный фрагмент содержит ссылку на страницу PDF, из которого был извлечён текст. Результаты поиска служат справкой и не используются агентом для решения по загруженному полису.
+
+Для первого запуска установите дополнение и соберите локальный индекс. Реестр ссылается на PDF из зафиксированной версии ветки `document-examples`.
+
+~~~powershell
+python -m pip install ".[search]"
+python -m policy_analysis.rule_index build examples/public-rules/registry.json .chroma/public
+python -m policy_analysis.web
+~~~
+
+После обновления корпуса или векторизации повторите команду `build`. Для поиска из командной строки используйте `python -m policy_analysis.rule_index search .chroma/public "угон автомобиля" --insurance-type kasko`.
