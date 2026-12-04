@@ -15,7 +15,7 @@ from policy_analysis.rule_index import semantic_search
 
 
 WEB_ROOT = PROJECT_ROOT / "web"
-MAX_REQUEST_BYTES = 4 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
+MAX_REQUEST_BYTES = 8 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
 RULES_INDEX = PROJECT_ROOT / ".chroma" / "public"
 STATIC_PATHS = frozenset({
     "/index.html", "/workspace.html", "/draft.html",

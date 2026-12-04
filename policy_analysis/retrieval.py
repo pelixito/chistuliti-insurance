@@ -5,6 +5,7 @@ from collections import defaultdict
 from dataclasses import replace
 
 from .clause_references import _CLAUSE_HEADING, _SENTENCE_BREAK
+from .conditions import PERIOD_LABEL, deductible_type, period_from_text
 from .models import ClauseFragment, Policy, SourceReference
 
 _EVENTS = {
@@ -15,11 +16,13 @@ _EVENTS = {
 SUPPORTED_EVENTS = tuple(_EVENTS)
 _EXCLUSION = re.compile(
     r"\b(?:не\s+покрыва\w+|не\s+явля\w+\s+страхов\w+\s+случа\w+"
-    r"|исключ[её]н(?:о|а|ы)?|исключа(?:ется|ются)|не\s+возмеща\w*)\b", re.IGNORECASE,
+    r"|исключ[её]н(?:о|а|ы)?|исключа(?:ется|ются)|не\s+возмеща\w*"
+    r"|не\s+(?:выплачива\w+|производ\w+)\s+(?:страхов\w+\s+)?(?:выплат\w*|возмещени\w*))\b",
+    re.IGNORECASE,
 )
 _COVERAGE = re.compile(
     r"\b(?:покрыва(?:ется|ются)|входит\s+в\s+покрытие|застрахован\w*\s+от"
-    r"|страховым\s+случаем\s+является)\b", re.IGNORECASE,
+    r"|страховым\s+случаем\s+является|покрываемые\s+риски\s*(?=:))\b", re.IGNORECASE,
 )
 _MIXED_TITLE = re.compile(r"^[^\r\n]+\bи исключения\s*\r?\n", re.IGNORECASE)
 _THEFT_DEFINITION = re.compile(r"^хищением\s+призна[её]тся\b", re.IGNORECASE)
@@ -30,8 +33,9 @@ _THEFT_SCHEDULE = re.compile(
 )
 _DEDUCTIBLE_AMOUNT = r"франшиза(?:\s+составляет)?\s*[:—–-]?\s*(\d[\d\s]*)\s*(?:руб\b|₽)"
 _GENERAL_DEDUCTIBLE = re.compile(
-    rf"(?:общая\s+|безусловная\s+)?{_DEDUCTIBLE_AMOUNT}\.?\s*$", re.IGNORECASE,
+    rf"(?:(?:общая|безусловная|условная)\s+)*{_DEDUCTIBLE_AMOUNT}\.?\s*$", re.IGNORECASE,
 )
+_NO_DEDUCTIBLE = re.compile(r"\b(?:без\s+франшизы|франшиза\s+не\s+применяется)\b", re.IGNORECASE)
 _MONEY = {
     "limit_rub": re.compile(r"\bлимит(?:\s+выплаты)?\s*[:—–-]?\s*(\d[\d\s]*)\s*(?:руб|₽)", re.IGNORECASE),
     "deductible_rub": re.compile(rf"\b{_DEDUCTIBLE_AMOUNT}", re.IGNORECASE),
@@ -81,13 +85,22 @@ def _matching_clauses(
         if fragment.source.clause_number not in overridden:
             groups[fragment.section_id or -index].append(fragment)
 
-    general_deductibles: dict[int, ClauseFragment] = {}
+    general_deductibles: dict[tuple[int, str | None], ClauseFragment] = {}
+    general_periods: dict[tuple[str, str, bool], list[ClauseFragment]] = {}
+    unresolved_period = False
     for fragments in groups.values():
+        text = "\n".join(fragment.text for fragment in fragments)
+        mentions_period = PERIOD_LABEL.search(text)
+        if mentions_period and not any(rx.search(text) for rx in _EVENTS.values()):
+            if period := period_from_text(text):
+                general_periods[period] = fragments
+            else:
+                unresolved_period = True
         if len(fragments) == 1:
             fragment = fragments[0]
             content = _CLAUSE_HEADING.sub("", fragment.text, count=1)
             if match := _GENERAL_DEDUCTIBLE.fullmatch(content):
-                general_deductibles[int("".join(match[1].split()))] = fragment
+                general_deductibles[(int("".join(match[1].split())), deductible_type(content))] = fragment
 
     theft_schedule = None
     if event == "theft" and source_details["document_kind"] == "policy":
@@ -125,11 +138,40 @@ def _matching_clauses(
                 supporting = [part for part in fragments if part is not original]
                 if split_rules:
                     supporting.extend(replace(original, text=sentence) for sentence in context)
-                if kind == "coverage" and not _MONEY["deductible_rub"].search(money_text):
+                terms = {}
+                if kind == "coverage":
+                    if period := period_from_text(money_text):
+                        period_sources = [fragment, *supporting]
+                    elif not PERIOD_LABEL.search(money_text) and not unresolved_period and len(general_periods) == 1:
+                        period, period_sources = next(iter(general_periods.items()))
+                    else:
+                        period_sources = []
+                    if period:
+                        evidence = next((part for part in period_sources if period_from_text(part.text) == period),
+                                        period_sources[0])
+                        terms["period"] = {"range": period, "evidence": _quote(evidence, document, source_details)}
+                        supporting.extend(part for part in period_sources if part != fragment and part not in supporting)
+                    elif general_periods or unresolved_period or PERIOD_LABEL.search(money_text):
+                        terms["period_conflict"] = True
+                    if amounts["deductible_rub"] is not None:
+                        evidence = next((part for part in (fragment, *supporting)
+                                         if _MONEY["deductible_rub"].search(part.text)), fragment)
+                        terms["deductible"] = {"kind": deductible_type(money_text),
+                                               "evidence": _quote(evidence, document, source_details)}
+                if kind == "coverage" and _NO_DEDUCTIBLE.search(money_text):
+                    if amounts["deductible_rub"] is not None:
+                        terms["deductible_conflict"] = True
+                elif kind == "coverage" and not _MONEY["deductible_rub"].search(money_text):
                     if len(general_deductibles) == 1:
-                        amount, evidence = next(iter(general_deductibles.items()))
+                        (amount, deductible_kind), evidence = next(iter(general_deductibles.items()))
                         amounts["deductible_rub"] = amount
+                        terms["deductible"] = {"kind": deductible_kind,
+                                               "evidence": _quote(evidence, document, source_details)}
                         supporting.append(evidence)
+                    elif general_deductibles:
+                        terms["deductible_conflict"] = True
+                elif kind == "coverage" and amounts["deductible_rub"] is None:
+                    terms["deductible_conflict"] = True
                 if kind == "coverage" and theft_schedule is not None and _THEFT_DEFINITION.match(statement):
                     supporting.append(theft_schedule)
 
@@ -137,10 +179,11 @@ def _matching_clauses(
                     "kind": kind,
                     **_quote(fragment, document, source_details),
                     **amounts,
+                    **terms,
                     "supporting_quotes": [_quote(part, document, source_details) for part in supporting],
                 }
 
 
-def select_policy_clauses(document: Policy, event_id: str) -> list[dict]:
+def select_policy_clauses(document: Policy, event_id: str, *, document_kind: str = "policy") -> list[dict]:
     """Подобрать условия из загруженного полиса по учебному событию."""
-    return list(_matching_clauses(document, {"document_kind": "policy"}, event_id, ()))
+    return list(_matching_clauses(document, {"document_kind": document_kind}, event_id, ()))

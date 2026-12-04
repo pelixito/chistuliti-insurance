@@ -11,7 +11,7 @@ _CLAUSE_HEADING = re.compile(
     r"(?:пункт[^\S\r\n]+|п\.[^\S\r\n]*)(?P<labelled>[1-9][0-9]*(?:\.[0-9]+)*)[.)]?"
     r"|(?P<hierarchical>[1-9][0-9]*(?:\.[0-9]+)+)[.)]?"
     r"|(?P<single>[1-9][0-9]*)[.)]"
-    r")[^\S\r\n]+(?=\S)",
+    r")(?:[^\S\r\n]+|[^\S\r\n]*\r?\n[^\S\r\n]*)(?=\S)",
     re.IGNORECASE | re.MULTILINE,
 )
 _LINE = re.compile(r"(?m)^[^\r\n]+")
@@ -41,6 +41,11 @@ def _is_heading(line: str) -> bool:
     )
 
 
+def _continues(previous: list[tuple[int, str]], page: int, text: str) -> bool:
+    return bool(previous and previous[-1][0] < page and text[0].islower()
+                and not previous[-1][1].endswith((".", "!", "?", "…")))
+
+
 def extract_clause_fragments(
     pages: tuple[PolicyPage, ...], document_id: str
 ) -> tuple[ClauseFragment, ...]:
@@ -67,16 +72,16 @@ def extract_clause_fragments(
 
             number, pieces = sections[-1]
             if number is not None:
-                pieces.append((page.page_number, text))
-                continue
+                if start in starts or (start == 0 and _continues(pieces, page.page_number, text)):
+                    pieces.append((page.page_number, text))
+                    continue
+                pieces = []
+                sections.append((None, pieces))
 
             paragraphs = [paragraph.strip() for paragraph in _PARAGRAPH_BREAK.split(text)]
             for index, paragraph in enumerate(filter(None, paragraphs)):
                 continued = (
-                    index == 0 and start == 0 and pieces
-                    and pieces[-1][0] < page.page_number
-                    and paragraph[0].islower()
-                    and not pieces[-1][1].endswith((".", "!", "?", "…"))
+                    index == 0 and start == 0 and _continues(pieces, page.page_number, paragraph)
                 )
                 if pieces and not continued:
                     pieces = []

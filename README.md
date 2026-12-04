@@ -21,6 +21,8 @@ python -m policy_analysis.web
 
 Откройте [Мои полисы](http://127.0.0.1:8765/workspace.html) и добавьте PDF до 25 МБ. В GigaChat передаются описание события, ответы на уточняющие вопросы и выбранные фрагменты PDF. Используйте обезличенные данные. [Редактор черновика](web/draft.html) можно открыть отдельно.
 
+Если полис ссылается на правила, нажмите **«Приложить PDF правил»** и выберите файл нужной редакции. Для учебного угона используйте [полис КАСКО](https://github.com/pelixito/chistuliti-insurance/blob/ff954b51f26f73c0ae0c5b0aea4f7c769fe42f0c/examples/pilot/kasko-policy.pdf) и [правила редакции 1](https://github.com/pelixito/chistuliti-insurance/blob/ff954b51f26f73c0ae0c5b0aea4f7c769fe42f0c/examples/pilot/kasko-rules-v1.pdf). Если чат уже запросил документ, нажмите **«Повторить проверку»** после загрузки.
+
 ## Где лежит код
 
 - [web/](web/) — страницы, стили, JavaScript и изображения.

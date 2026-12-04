@@ -1,24 +1,27 @@
+import base64
 import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from policy_analysis.agent.verdict_agent import run_agent
-from policy_analysis.analysis import analyze
+from policy_analysis.analysis import RequestError, analyze, read_uploaded_policy
 from policy_analysis.citations import attach_citations
+from policy_analysis.conditions import DATE_QUESTION, LOSS_QUESTION
 from policy_analysis.retrieval import select_policy_clauses
 from test_retrieval import policy_with_pages
 
 
 class Model:
-    def __init__(self, assessments):
+    def __init__(self, assessments, event_id="hail"):
         self.assessments = assessments
+        self.event_id = event_id
 
     def invoke(self, messages):
-        data = json.loads(messages[-1].content)
-        if "required_clause_indices" not in data:
-            answer = {"status": "decided", "outcome": "payout", "clause_index": 0, "reason": "Покрытие найдено."}
-        else:
+        content = messages[-1].content
+        if not content.startswith("{"):
+            answer = {"event_id": self.event_id}
+        elif "required_clause_indices" in (data := json.loads(content)):
             answer = {
                 "facts": [
                     {"clause_index": index, "status": self.assessments[index], "fact": "Оценка условия."}
@@ -26,6 +29,8 @@ class Model:
                 ],
                 "reason": "Оценка завершена.",
             }
+        else:
+            answer = {"status": "decided", "outcome": "payout", "clause_index": 0, "reason": "Покрытие найдено."}
         return SimpleNamespace(content=json.dumps(answer, ensure_ascii=False))
 
 
@@ -132,3 +137,37 @@ class PolicyAnalysisTests(unittest.TestCase):
         self.assertEqual(result["verdict"]["outcome"], "denied")
         source = result["verdict"]["citations"][0]["source"]
         self.assertEqual((source["document_kind"], source["clause_number"]), ("rules", "12.1"))
+
+    def test_analysis_uses_date_and_amount_from_separate_clarifications(self):
+        policy = policy_with_pages(
+            "1.1. Договор действует с 01.01.2026 по 31.12.2026.",
+            "2.1. Покрывается ущерб от града.",
+            "4.1. Безусловная франшиза составляет 15 000 руб.",
+        )
+        request = {
+            "facts": "Машину побило градом.",
+            "filename": "policy.pdf",
+            "pdf_base64": base64.b64encode(b"fixture").decode(),
+            "clarifications": [
+                {"question": DATE_QUESTION, "answer": "31.12.2026"},
+                {"question": LOSS_QUESTION, "answer": "40 000"},
+            ],
+        }
+        with patch("policy_analysis.analysis.read_policy_pdf_bytes", return_value=policy) as parse:
+            result = analyze(request, lambda: Model(["confirmed"]))
+        parse.assert_called_once_with(b"fixture", "policy.pdf")
+        self.assertEqual(result["verdict"]["outcome"], "payout")
+        self.assertEqual({citation["source"]["page"] for citation in result["verdict"]["citations"]}, {1, 2, 3})
+
+    def test_no_claim_verdict_when_event_remains_unclear(self):
+        policy = policy_with_pages("2.1. Покрывается ущерб от града.")
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            result = analyze({"facts": "Повреждён автомобиль."}, lambda: Model([], "unclear"))
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertTrue(result["question"])
+
+    def test_non_pdf_attachment_is_rejected(self):
+        for invalid in [[], {"filename": "rules.txt", "pdf_base64": ""}, {"filename": "rules.pdf", "pdf_base64": "!!!"}]:
+            with self.subTest(invalid=invalid), self.assertRaises(RequestError) as error:
+                read_uploaded_policy(invalid)
+            self.assertEqual(error.exception.status, 400)

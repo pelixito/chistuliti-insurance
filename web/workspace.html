@@ -8,7 +8,7 @@
   <title>Мои полисы · Страховой разбор</title>
   <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
-  <script src="app.js?v=6" defer></script>
+  <script src="app.js?v=7" defer></script>
   <script src="rules.js" defer></script>
 </head>
 <body>
@@ -89,9 +89,11 @@
       <footer class="chat-footer">
         <div class="content-width">
           <div class="analysis-actions" id="analysis-actions" hidden>
+            <button type="button" id="attach-policy-rules">Приложить PDF правил</button>
             <button type="button" id="retry-analysis" hidden>Повторить проверку</button>
-            <button type="button" id="new-analysis">Начать новый случай</button>
+            <button type="button" id="new-analysis" hidden>Начать новый случай</button>
           </div>
+          <p class="storage-notice" id="rules-file-notice" role="status" hidden></p>
           <form class="composer" id="composer" hidden>
             <textarea id="question" rows="1" maxlength="4000" placeholder="Опишите, что произошло…" aria-label="Описание события" required></textarea>
             <button class="send-button" id="send" type="submit" aria-label="Отправить вопрос"><svg><use href="#send-icon"/></svg></button>
@@ -104,6 +106,7 @@
   </div>
 
   <input type="file" id="file-input" accept=".pdf,application/pdf" hidden>
+  <input type="file" id="policy-rules-input" accept=".pdf,application/pdf" hidden>
 
   <dialog id="category-dialog" aria-labelledby="category-title">
     <form id="category-form">

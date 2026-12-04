@@ -13,7 +13,9 @@ from pydantic import ValidationError
 
 from policy_analysis.agent.verdict_agent import clarification_question, run_agent
 from policy_analysis.citations import attach_citations
+from policy_analysis.conditions import read_case_facts
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
+from policy_analysis.registry import matches_rule_edition, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
 
 
@@ -112,6 +114,8 @@ def detect_event(facts, model):
 
 
 def read_uploaded_policy(payload):
+    if not isinstance(payload, dict):
+        raise RequestError(400, "Выберите PDF и отправьте описание события снова.")
     filename = payload.get("filename")
     encoded = payload.get("pdf_base64")
     if not isinstance(filename, str) or not filename or len(filename) > 255 or not isinstance(encoded, str):
@@ -140,6 +144,21 @@ def analyze(payload, model_factory):
         raise RequestError(400, "Не удалось прочитать тип события.")
     facts = conversation_facts(payload)
     policy = read_uploaded_policy(payload)
+    rules = None
+    required_rules, edition = rule_reference(policy)
+    if required_rules:
+        if edition is None:
+            return {"status": "insufficient_evidence", "verdict": None,
+                    "message": "Полис ссылается на правила. По тексту полиса нельзя установить нужную редакцию."}
+        attachment = payload.get("rules_document")
+        if attachment is not None:
+            try:
+                rules = read_uploaded_policy(attachment)
+            except RequestError as error:
+                raise RequestError(error.status, f"Файл правил. {error}") from error
+        if rules is None or not matches_rule_edition(rules, edition):
+            return {"status": "insufficient_evidence", "verdict": None, "requires_rules": True,
+                    "message": f"Приложите PDF правил страхования редакции {edition}, на которую ссылается полис."}
 
     model = None
     if event_id is None:
@@ -161,13 +180,16 @@ def analyze(payload, model_factory):
                     "message": "Для этого вида события проверка пока недоступна."}
 
     clauses = select_policy_clauses(policy, event_id)
+    if rules is not None:
+        clauses.extend(select_policy_clauses(rules, event_id, document_kind="rules"))
     if not clauses:
         return {"status": "insufficient_evidence", "verdict": None, "event_id": event_id,
                 "message": "В этом PDF не найдены условия для описанного события."}
     if model is None:
         model = WebModel(model_factory())
     model.stage = "вердикт или проверка фактов"
-    result = run_agent(event_id, facts, clauses, model, ask_questions=True)
+    case_facts = read_case_facts(payload["facts"], payload.get("clarifications", []))
+    result = run_agent(event_id, facts, clauses, model, ask_questions=True, case_facts=case_facts)
     if result["status"] == "error":
         LOG.warning("Анализ завершился ошибкой: %s", result["message"])
         if model.retryable:
