@@ -302,11 +302,12 @@ function renderFolders() {
     }
     if (!list.children.length) list.append(create("li", "Пока нет чатов", "empty"));
 
-    const actions = create("div", "", "folder-actions");
-    const addChat = create("button", "+ Чат");
+    const addChat = create("button", "", "icon-button folder-add-chat");
     addChat.type = "button";
-    addChat.setAttribute("aria-label", "Новый чат в папке «" + folder.name + "»");
+    addChat.title = "Новый чат в папке «" + folder.name + "»";
+    addChat.setAttribute("aria-label", addChat.title);
     addChat.setAttribute("aria-haspopup", "dialog");
+    addChat.append(icon("plus"));
     addChat.addEventListener("click", () => newChat(folder.id));
 
     const renameFolder = create("button", "", "icon-button folder-rename");
@@ -329,9 +330,8 @@ function renderFolders() {
       });
     });
 
-    header.append(toggle, renameFolder);
-    actions.append(addChat);
-    content.append(list, actions);
+    header.append(toggle, renameFolder, addChat);
+    content.append(list);
     group.append(header, content);
     folderList.append(group);
   }

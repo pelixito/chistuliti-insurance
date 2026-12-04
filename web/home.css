@@ -158,13 +158,13 @@
 }
 .home-content > .page-width { display: flow-root; }
 .home-content .tools-section { margin-top: 0; }
-.policy-types, .section-label { display: flex; align-items: center; gap: 10px; font-size: .8125rem; font-weight: 650; letter-spacing: .075em; }
+.policy-types, .section-label { display: flex; align-items: center; gap: 10px; font-size: .8125rem; font-weight: 650; letter-spacing: .085em; }
 .policy-types { color: #d7ecb8; }
 .policy-types::before { content: ""; width: 27px; height: 1px; margin-right: 3px; background: currentColor; }
 .policy-types span { color: #90b59e; font-weight: 400; }
-.intro h1, .home h2, .draft-heading h1 { margin: 0; font-weight: 560; letter-spacing: -.055em; }
+.intro h1, .home h2, .draft-heading h1 { margin: 0; font-weight: 560; letter-spacing: .01em; }
 .intro h1 { margin: 22px 0; font-size: clamp(3rem, 4.85vw, 4.8rem); line-height: 1.02; }
-.intro h1 em, .home h2 em, .draft-heading h1 em, .welcome h1 em { font-family: var(--serif); font-weight: 400; font-style: italic; letter-spacing: -.053em; }
+.intro h1 em, .home h2 em, .draft-heading h1 em { font-family: var(--serif); font-weight: 400; font-style: italic; }
 .intro h1 em { color: #d8efb5; }
 .intro-description { max-width: 28em; color: #e4ede7; font-size: clamp(1rem, 1.22vw, 1.13rem); }
 .intro-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px; margin-top: 28px; }
@@ -183,11 +183,11 @@
 .editor-card { --card-bg: #f3eee2; --card-border: #e6decb; --icon-bg: #e9dfc5; --icon-ink: #625135; }
 .tool-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 23px; border-radius: 14px; background: var(--icon-bg); color: var(--icon-ink); }
 .tool-icon svg { width: 26px; height: 26px; stroke-width: 1.55; }
-.tool-card h3 { margin: 0 0 10px; font-size: clamp(1.35rem, 1.85vw, 1.7rem); font-weight: 620; line-height: 1.15; letter-spacing: -.041em; }
+.tool-card h3 { margin: 0 0 10px; font-size: clamp(1.35rem, 1.85vw, 1.7rem); font-weight: 620; line-height: 1.15; }
 .tool-card p { color: #425549; margin-bottom: 15px; }
 .card-link { margin-top: auto; color: var(--accent-dark); text-decoration-color: #759780; }
 .card-link::after { content: ""; position: absolute; inset: 0; border-radius: 20px; }
-.section-label { color: #456048; letter-spacing: .025em; }
+.section-label { color: #456048; letter-spacing: .04em; }
 .section-label .icon { width: 19px; height: 19px; }
 .wording-copy h2 em, .questions-section h2 em { color: var(--accent); }
 .wording-section { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .95fr); align-items: center; gap: clamp(30px, 5vw, 78px); }

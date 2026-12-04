@@ -1,6 +1,7 @@
 :root {
   color-scheme: light;
   font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: .02em;
   --ink: #172f25;
   --canvas: #ffffff;
   --sidebar: #f7f9f4;
@@ -20,7 +21,7 @@ body {
   margin: 0;
   background: #edf1e9;
 }
-button, input, select, textarea { font: inherit; }
+button, input, select, textarea { font: inherit; letter-spacing: inherit; }
 button { cursor: pointer; }
 button, textarea, input, select { color: inherit; }
 button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, textarea:focus-visible, a:focus-visible {
@@ -62,7 +63,7 @@ button svg, .brand svg, .privacy svg, .assistant-avatar svg {
   background: transparent;
 }
 .brand, .masthead-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.brand { font-size: 18px; font-weight: 700; letter-spacing: -.045em; }
+.brand { font-size: 18px; font-weight: 700; }
 a.brand { color: inherit; text-decoration: none; }
 .brand-mark { display: block; width: 38px; height: 38px; flex: 0 0 38px; }
 .skip-link { position: absolute; z-index: 5; top: 8px; left: 8px; transform: translateY(-160%); padding: 10px 18px; border-radius: 12px; background: white; color: var(--accent-dark); }
@@ -111,8 +112,8 @@ a.brand { color: inherit; text-decoration: none; }
   background: var(--sidebar);
 }
 .sidebar-heading { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding-left: 9px; margin-bottom: 12px; }
-.sidebar-heading h2 { margin: 0; font-size: 17px; letter-spacing: -.025em; }
-.add-folder, .folder-actions button {
+.sidebar-heading h2 { margin: 0; font-size: 17px; }
+.add-folder {
   border: 0;
   border-radius: 9px;
   background: #e6f4ec;
@@ -121,9 +122,7 @@ a.brand { color: inherit; text-decoration: none; }
   font-weight: 650;
 }
 .add-folder { width: 100%; min-height: 42px; margin-bottom: 12px; }
-.folder-actions { display: flex; align-items: center; gap: 5px; margin: 4px 0 10px 17px; }
-.folder-actions button { min-height: 40px; padding: 0 8px; }
-.add-folder:hover, .folder-actions button:hover { background: #d3eddf; }
+.add-folder:hover { background: #d3eddf; }
 .folder { margin-bottom: 6px; }
 .folder-header {
   display: flex;
@@ -151,7 +150,7 @@ a.brand { color: inherit; text-decoration: none; }
 .folder-toggle > svg:first-child { color: var(--accent); width: 18px; height: 18px; }
 .folder-toggle .chevron { margin-left: auto; color: var(--muted); width: 15px; height: 15px; }
 .folder-toggle[aria-expanded="true"] .chevron { transform: rotate(90deg); }
-.folder-rename svg { width: 17px; height: 17px; }
+.folder-rename svg, .folder-add-chat svg { width: 17px; height: 17px; }
 .documents { list-style: none; margin: 6px 0 10px 17px; padding: 0 0 0 8px; border-left: 1px solid #c9e2d4; }
 .documents li + li { margin-top: 3px; }
 .documents button {
@@ -190,10 +189,10 @@ a.brand { color: inherit; text-decoration: none; }
 .chat-scroll { display: flex; flex-direction: column; overflow: auto; padding: 24px clamp(16px, 4vw, 56px); }
 .content-width { width: min(100%, 740px); margin-inline: auto; }
 .welcome { flex-shrink: 0; margin-block: auto; text-align: center; }
-.welcome h1 { margin: 0; font-size: clamp(2.45rem, 5vw, 4.65rem); font-weight: 580; letter-spacing: -.055em; line-height: 1.01; }
+.welcome h1 { margin: 0; font-size: clamp(2.45rem, 5vw, 4.65rem); font-weight: 580; letter-spacing: .01em; line-height: 1.01; }
 .welcome h1 em { color: var(--accent); font-family: var(--serif); font-weight: 400; font-style: italic; }
 .welcome-copy { margin: 18px auto 28px; color: var(--muted); font-size: 16px; line-height: 1.55; }
-.start-cards { display: grid; grid-template-columns: minmax(0, 420px); }
+.start-cards { display: grid; grid-template-columns: minmax(0, 420px); justify-content: center; }
 .start-card {
   display: flex;
   flex-direction: column;
@@ -220,7 +219,7 @@ a.brand { color: inherit; text-decoration: none; }
 }
 .start-card:hover { border-color: #86a48d; box-shadow: 0 5px 16px #163a2412; }
 .start-card.dragging .card-art { outline: 3px dashed var(--accent); outline-offset: -7px; }
-.card-title { margin-inline: 16px; font-size: clamp(1.05rem, 2vw, 1.4rem); font-weight: 730; letter-spacing: -.03em; }
+.card-title { margin-inline: 16px; font-size: clamp(1.05rem, 2vw, 1.4rem); font-weight: 730; }
 .card-caption { margin: 5px 16px 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
 .primary { min-height: 42px; border: 0; border-radius: 11px; padding: 8px 15px; background: var(--accent); color: white; font-size: 14px; font-weight: 650; }
 .primary:hover, .send-button:hover { background: var(--accent-dark); }

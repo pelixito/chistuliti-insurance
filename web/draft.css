@@ -6,7 +6,7 @@
 .draft-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, .85fr); gap: 18px; align-items: start; }
 .draft-panel { padding: clamp(20px, 2.6vw, 36px); border: 1px solid var(--border); border-radius: 20px; background: var(--canvas); }
 .draft-panel-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
-.draft-panel label, .draft-panel h2 { margin: 0; font-size: 1.45rem; letter-spacing: -.04em; font-weight: 620; }
+.draft-panel label, .draft-panel h2 { margin: 0; font-size: 1.45rem; font-weight: 620; }
 .draft-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .draft-actions .home-button { min-height: 38px; padding: 7px 14px; font-size: .875rem; }
 .draft-actions .home-button:disabled { background: transparent; opacity: .48; cursor: default; }
