@@ -231,6 +231,39 @@ class PolicyAnalysisTests(unittest.TestCase):
         source = result["verdict"]["citations"][0]["source"]
         self.assertEqual((source["document_kind"], source["clause_number"]), ("rules", "12.1"))
 
+    def test_registry_rules_are_consulted_after_an_explicit_reference(self):
+        policy = policy_with_pages("Применяются правила КАСКО АО «Страховщик А» редакции 1.\n2. Угон покрывается.")
+        rules = policy_with_pages("12.1. Угон не покрывается, если не переданы ключи.")
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), \
+             patch("policy_analysis.analysis.find_registered_rules", return_value=rules) as lookup:
+            result = analyze({"event_id": "theft", "facts": "Машину угнали, ключи страховщику не переданы."},
+                             lambda: Model(["confirmed", "confirmed"]))
+        lookup.assert_called_once()
+        self.assertEqual(result["rules_origin"], "registry")
+        self.assertEqual(result["verdict"]["outcome"], "denied")
+        self.assertEqual(result["verdict"]["source"]["document_kind"], "rules")
+
+    def test_explicit_contract_exception_overrides_the_numbered_rule(self):
+        policy = policy_with_pages("Применяются правила КАСКО АО «Страховщик А» редакции 1.\n"
+                                   "2. Угон покрывается.\n3. Пункт 12.1 Правил не применяется.")
+        rules = policy_with_pages("12.1. Угон не покрывается, если не переданы ключи.")
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), \
+             patch("policy_analysis.analysis.find_registered_rules", return_value=rules):
+            result = analyze({"event_id": "theft", "facts": "Машину угнали, ключи страховщику не переданы."},
+                             lambda: Model(["confirmed"]))
+        self.assertEqual(result["verdict"]["outcome"], "payout")
+        sources = [citation["source"]["clause_number"] for citation in result["verdict"]["citations"]]
+        self.assertIn("3", sources)
+
+    def test_direct_opposite_rule_yields_to_the_contract(self):
+        policy = policy_with_pages("Применяются правила КАСКО АО «Страховщик А» редакции 1.\n2. Угон покрывается.")
+        rules = policy_with_pages("12.1. Угон не покрывается.")
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), \
+             patch("policy_analysis.analysis.find_registered_rules", return_value=rules):
+            result = analyze({"event_id": "theft", "facts": "Машину угнали."}, lambda: Model(["confirmed"]))
+        self.assertEqual(result["verdict"]["outcome"], "payout")
+        self.assertEqual(result["verdict"]["source"]["document_kind"], "policy")
+
     def test_analysis_uses_date_and_amount_from_separate_clarifications(self):
         policy = policy_with_pages(
             "1.1. Договор действует с 01.01.2026 по 31.12.2026.",

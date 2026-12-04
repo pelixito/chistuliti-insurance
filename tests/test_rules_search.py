@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from policy_analysis.clause_references import extract_clause_fragments
 from policy_analysis.models import Policy, PolicyPage
+from policy_analysis.registry import find_registered_rules, rule_reference
 from policy_analysis.rule_index import build_index, semantic_search
 
 
@@ -38,6 +39,28 @@ class RulesSearchTests(unittest.TestCase):
         self.assertEqual(result["source"]["registry_id"], "rules")
         self.assertEqual(result["source"]["page"], 1)
         self.assertEqual(result["source"]["clause_number"], "2")
+
+
+class RegistryBindingTests(unittest.TestCase):
+    def test_exact_registry_identity_and_ambiguous_editions(self):
+        entry = {"source": "https://example.test/rules.pdf", "insurer": "Страховщик А", "insurance_type": "kasko",
+                 "kind": "rules", "edition": "2025-05-13", "title": "страхования автомобиля", "sha256": "a" * 64}
+        policy = document("contract.pdf", "b" * 64,
+                          "Страховщик: АО «Страховщик А».\n1. Договор заключён на основании Правил страхования автомобиля от 13.05.2025.")
+        self.assertEqual(rule_reference(policy), (True, "2025-05-13"))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "registry.json"
+            path.write_text(json.dumps({"a": entry}), encoding="utf-8")
+            with patch("policy_analysis.registry._read_pinned_rules") as download:
+                self.assertIsNone(find_registered_rules(policy, "2025-05-14", path))
+                download.assert_not_called()
+                self.assertIs(find_registered_rules(policy, "2025-05-13", path), download.return_value)
+                download.assert_called_once_with(entry["source"], entry["sha256"])
+            path.write_text(json.dumps({"a": entry, "duplicate": {**entry, "source": "https://example.test/other.pdf"}}),
+                            encoding="utf-8")
+            with patch("policy_analysis.registry._read_pinned_rules") as download:
+                self.assertIsNone(find_registered_rules(policy, "2025-05-13", path))
+                download.assert_not_called()
 
 
 class IndexCompatibilityTests(unittest.TestCase):

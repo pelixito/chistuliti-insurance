@@ -5,7 +5,9 @@
     "insurer": "Ингосстрах",
     "insurance_type": "kasko",
     "kind": "rules",
-    "edition": "2025-05-13"
+    "edition": "2025-05-13",
+    "title": "страхования транспортных средств",
+    "sha256": "c774c69573e3945b995e805397e4fa8e4f317e707add4aa164a6f6a5c522c2d5"
   },
   "osago-cbr-837-p-2024-04-01": {
     "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/4a3384ee8c02312eadf5f5071ea523325ccc0bb6/osago/cbr-837-p-2024-04-01.pdf",
@@ -22,5 +24,14 @@
     "insurance_type": "dms",
     "kind": "rules",
     "edition": "2019-11-01"
+  },
+  "kasko-alfastrah-2025-05-29": {
+    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/b742cbcae7d56988a13455db613009666efc83ce/kasko/alfastrakhovanie-vehicle-rules-2025-05-29.pdf",
+    "insurer": "АльфаСтрахование",
+    "insurance_type": "kasko",
+    "kind": "rules",
+    "edition": "2025-05-29",
+    "title": "страхования средств наземного транспорта",
+    "sha256": "9a99eb09e431293542bea4ec47ce9339d686e0ede41dc539fe676c5b6d78bc99"
   }
 }

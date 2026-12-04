@@ -44,6 +44,48 @@ _MONEY = {
     "deductible_rub": re.compile(rf"\b{_DEDUCTIBLE_AMOUNT}", re.IGNORECASE),
 }
 
+_RULE_OVERRIDE = re.compile(
+    r"\bпункт\s+(?P<number>[1-9]\d*(?:\.\d+)*)\s+правил(?:\s+страхования)?"
+    r"\s+не\s+применяется(?:\s+к\s+настоящему\s+договору)?\s*(?=[.;!]|$)", re.IGNORECASE,
+)
+_DIRECT_NEGATION = re.compile(r"\bне\s+(?=покрыва(?:ется|ются)\b)", re.IGNORECASE)
+
+
+def rule_overrides(policy: Policy) -> dict[str, ClauseFragment]:
+    return {match["number"]: fragment for fragment in policy.clause_fragments
+            for match in _RULE_OVERRIDE.finditer(fragment.text)}
+
+
+def excluded_rule(number: str | None, overrides: dict) -> str | None:
+    if number is not None:
+        return next((root for root in overrides if number == root or number.startswith(root + ".")), None)
+    return None
+
+
+def _clause_statement(clause: dict) -> str:
+    statement = _CLAUSE_HEADING.sub("", clause["quote"], count=1)
+    return " ".join(_DIRECT_NEGATION.sub("", statement, count=1).casefold().split()).rstrip(".")
+
+
+def apply_policy_precedence(policy: Policy, individual: list[dict], public: list[dict]) -> list[dict]:
+    """Исключить явно заменённые пункты и оставить источник изменения в результате."""
+    overrides = rule_overrides(policy)
+    criteria = {(_clause_statement(item), item["kind"]) for item in individual}
+    evidence = {}
+    applicable = []
+    for rule in public:
+        number = excluded_rule(rule["source"]["clause_number"], overrides)
+        if number is not None:
+            evidence[number] = _quote(overrides[number], policy, {"document_kind": "policy"})
+            continue
+        opposite = "exclusion" if rule["kind"] == "coverage" else "coverage"
+        if (_clause_statement(rule), opposite) not in criteria:
+            applicable.append(rule)
+    if evidence:
+        individual = [{**item, "supporting_quotes": [*item["supporting_quotes"], *evidence.values()]}
+                      for item in individual]
+    return individual + applicable
+
 
 def _quote(fragment: ClauseFragment, document: Policy, source_details: dict) -> dict:
     return {
@@ -51,6 +93,7 @@ def _quote(fragment: ClauseFragment, document: Policy, source_details: dict) -> 
         "source": {
             "document_id": document.document_id,
             "source_file": document.source,
+            **({"pdf_url": document.source_url} if document.source_url else {}),
             **source_details,
             "page": fragment.source.page_number,
             "clause_number": fragment.source.clause_number,

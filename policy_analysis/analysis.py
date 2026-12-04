@@ -17,8 +17,8 @@ from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
 from policy_analysis.document_questions import answer_document_question
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
-from policy_analysis.registry import is_rules_document, matches_policy_rules, rule_reference
-from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
+from policy_analysis.registry import find_registered_rules, is_rules_document, matches_policy_rules, rule_reference
+from policy_analysis.retrieval import SUPPORTED_EVENTS, apply_policy_precedence, select_policy_clauses
 
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
@@ -187,6 +187,31 @@ def read_uploaded_policy(payload):
     return policy
 
 
+def linked_rules(policy, payload):
+    """Разрешить ссылку из договора или вернуть пояснение для запроса документа."""
+    required, edition = rule_reference(policy)
+    if not required:
+        return None, None, None
+    if edition is None:
+        return None, None, {"status": "insufficient_evidence", "verdict": None,
+                            "message": "В договоре есть ссылка на правила. Уточните их название, страховщика и редакцию по документам договора."}
+    attachment = payload.get("rules_document")
+    if attachment is not None:
+        try:
+            rules = read_uploaded_policy(attachment)
+        except RequestError as error:
+            raise RequestError(error.status, f"Файл правил. {error}") from error
+        if matches_policy_rules(policy, rules, edition):
+            return rules, "attachment", None
+    else:
+        rules = find_registered_rules(policy, edition)
+        if rules is not None:
+            return rules, "registry", None
+    return None, None, {"status": "insufficient_evidence", "verdict": None, "requires_rules": True,
+                        "message": (f"Приложите PDF правил редакции {edition}, на которую ссылается договор. "
+                                    "Для проверки нужны совпадающие название правил и страховщик.")}
+
+
 def analyze(payload, model_factory):
     if not isinstance(payload, dict):
         raise RequestError(400, "Передайте описание события.")
@@ -226,6 +251,15 @@ def analyze(payload, model_factory):
             model.stage = "ответ по договору"
             try:
                 answer = answer_document_question(policy, facts, model, search_query=search_query)
+                if answer["status"] == "insufficient_evidence" and event_id == "document_question" and not rules_only:
+                    rules, origin, required = linked_rules(policy, payload)
+                    if required is not None:
+                        return required
+                    if rules is not None:
+                        answer = {**answer_document_question(policy, facts, model, search_query=search_query, rules=rules),
+                                  "rules_origin": origin}
+            except RequestError:
+                raise
             except Exception as error:
                 LOG.warning("Ответ по договору не получен: %s", type(error).__name__)
                 return model_problem(model) or {"status": "error", "verdict": None,
@@ -243,26 +277,13 @@ def analyze(payload, model_factory):
                 "message": "Загружены общие правила страхования. Для проверки этого случая загрузите PDF вашего полиса."
                            " Общие условия можно уточнить в чате по этому документу."}
 
-    rules = None
-    required_rules, edition = rule_reference(policy)
-    if required_rules:
-        if edition is None:
-            return {"status": "insufficient_evidence", "verdict": None,
-                    "message": "Полис ссылается на правила. По тексту полиса нельзя установить нужную редакцию."}
-        attachment = payload.get("rules_document")
-        if attachment is not None:
-            try:
-                rules = read_uploaded_policy(attachment)
-            except RequestError as error:
-                raise RequestError(error.status, f"Файл правил. {error}") from error
-        if rules is None or not matches_policy_rules(policy, rules, edition):
-            return {"status": "insufficient_evidence", "verdict": None, "requires_rules": True, "event_id": event_id,
-                    "message": (f"Приложите правила страхования редакции {edition}, указанные в полисе. "
-                                "Название правил и страховщик должны совпадать.")}
+    rules, origin, required = linked_rules(policy, payload)
+    if required is not None:
+        return {**required, "event_id": event_id}
 
     clauses = select_policy_clauses(policy, event_id)
     if rules is not None:
-        clauses.extend(select_policy_clauses(rules, event_id, document_kind="rules"))
+        clauses = apply_policy_precedence(policy, clauses, select_policy_clauses(rules, event_id, document_kind="rules"))
     if not clauses:
         return {"status": "insufficient_evidence", "verdict": None, "event_id": event_id,
                 "message": "В этом PDF не найдены условия для описанного события."}
@@ -274,4 +295,5 @@ def analyze(payload, model_factory):
     if result["status"] == "error":
         LOG.warning("Анализ завершился ошибкой: %s", result["message"])
         result = model_problem(model) or result
-    return {**attach_citations({"clauses": clauses}, result), "event_id": event_id}
+    return {**attach_citations({"clauses": clauses}, result), "event_id": event_id,
+            **({"rules_origin": origin} if origin else {})}

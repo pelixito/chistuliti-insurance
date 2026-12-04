@@ -55,6 +55,32 @@ class DocumentQuestionsTests(unittest.TestCase):
         self.assertEqual(result["status"], "answered")
         self.assertIsNone(result["verdict"])
 
+    def test_document_question_uses_linked_rules_only_after_the_contract(self):
+        policy = policy_with_pages("Применяются правила КАСКО АО «Страховщик А» редакции 1.")
+        rules = policy_with_pages("12.1. Уведомить страховщика нужно в течение 2 рабочих дней.")
+        class AnswerModel:
+            def invoke(self, messages):
+                content = messages[-1].content
+                if not content.startswith("{"):
+                    result = {"event_id": "document_question"}
+                else:
+                    data = json.loads(content)
+                    passages = data.get("passages", [])
+                    if data.get("quotes"):
+                        result = {"supported": True}
+                    elif rule := next((p for p in passages if p["clause_number"] == "12.1"), None):
+                        result = {"status": "answered", "answer": "В течение 2 рабочих дней.",
+                                  "citations": [{"index": rule["index"], "quote": rule["text"]}]}
+                    else:
+                        result = {"status": "insufficient_evidence"}
+                return SimpleNamespace(content=json.dumps(result, ensure_ascii=False))
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), \
+             patch("policy_analysis.analysis.find_registered_rules", return_value=rules):
+            result = analyze({"facts": "Какой срок уведомления?"}, AnswerModel)
+        self.assertEqual(result["status"], "answered")
+        self.assertEqual(result["citations"][0]["source"]["document_kind"], "rules")
+        self.assertIsNone(result["verdict"])
+
     def test_deadline_is_answered_from_pdf_without_rule_edition(self):
         def answer(data):
             passage = next(p for p in data["passages"] if p["clause_number"] == "2.2")
@@ -206,7 +232,7 @@ class DocumentQuestionsTests(unittest.TestCase):
         model = DocumentModel(lambda data: {"status": "insufficient_evidence", "answer": None, "citations": []})
         result = self.send("Какой перечень рисков в неназванных Правилах страхования?", model)
         self.assertEqual(result["status"], "insufficient_evidence")
-        self.assertIn("в загруженном договоре", result["message"].lower())
+        self.assertIn("редакцию", result["message"].lower())
 
     def test_application_checklist_keeps_its_clause_number(self):
         policy = policy_with_pages(

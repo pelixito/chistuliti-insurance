@@ -456,19 +456,20 @@ function encodePdf(file) {
 }
 
 function assistantReply(result) {
+  const rulesNote = result.rules_origin === "registry" ? "\nПравила подобраны по ссылке из договора." : "";
   if (!result.verdict) {
     if (result.question) {
       return { role: "assistant", text: [result.message, result.question].filter(Boolean).join("\n") };
     }
     const heading = result.status === "insufficient_evidence" ? "Недостаточно данных\n" : "";
-    return { role: "assistant", text: heading + result.message, citations: result.citations, retryable: result.retryable === true };
+    return { role: "assistant", text: heading + result.message + rulesNote, citations: result.citations, retryable: result.retryable === true };
   }
   const verdict = result.verdict;
   const heading = verdict.outcome === "payout" ? "Выплата" : "Отказ";
   const lines = [heading, verdict.reason];
   if (verdict.limit_rub != null) lines.push("Лимит: " + verdict.limit_rub.toLocaleString("ru-RU") + " ₽");
   if (verdict.deductible_rub != null) lines.push("Франшиза: " + verdict.deductible_rub.toLocaleString("ru-RU") + " ₽");
-  return { role: "assistant", text: lines.join("\n"), citations: verdict.citations };
+  return { role: "assistant", text: lines.join("\n") + rulesNote, citations: verdict.citations };
 }
 
 async function sendQuestion(text) {
@@ -718,7 +719,16 @@ byId("account-form").addEventListener("submit", (event) => {
 function openDocument(chat, source = {}) {
   const rules = source.document_kind === "rules" ? chat.rulesDocuments?.[source.document_id] : null;
   const file = source.document_kind === "rules" ? rules?.file : chat.file;
-  if (!file) return;
+  if (!file) {
+    if (source.document_kind === "rules" && source.pdf_url) {
+      const url = new URL(source.pdf_url, location.href);
+      if (url.protocol === "https:" || url.protocol === "http:") {
+        if (Number.isInteger(source.page)) url.hash = "page=" + source.page;
+        window.open(url.href, "_blank", "noopener,noreferrer");
+      }
+    }
+    return;
+  }
   const filename = source.source_file ?? rules?.name ?? chat.fileName ?? chat.name;
   previewUrl = URL.createObjectURL(file);
   const view = create("iframe");
