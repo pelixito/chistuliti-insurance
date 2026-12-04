@@ -19,9 +19,9 @@ MAX_REQUEST_BYTES = 8 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
 RULES_INDEX = PROJECT_ROOT / ".chroma" / "public"
 STATIC_PATHS = frozenset({
     "/index.html", "/workspace.html", "/draft.html",
-    "/styles.css", "/home.css", "/draft.css", "/app.js", "/home.js", "/draft.js", "/rules.js",
+    "/styles.css", "/home.css", "/app.js", "/home.js", "/rules.js", "/theme.js",
     "/assets/brand.svg", "/assets/kasko-canopy.webp", "/assets/kasko-car-lighting.webp",
-    "/assets/kasko-road-background.webp", "/assets/policy-desk.webp",
+    "/assets/kasko-road-background.webp", "/assets/kasko-spruce.webp", "/assets/policy-desk.webp",
 })
 
 

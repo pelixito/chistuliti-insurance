@@ -19,6 +19,9 @@ const input = byId("file-input");
 const fileError = byId("file-error");
 const categoryDialog = byId("category-dialog");
 const policyCategory = byId("policy-category");
+const accountButton = byId("account");
+const accountMenu = byId("account-menu");
+const accountControl = accountButton.parentElement;
 const accountDialog = byId("account-dialog");
 const documentDialog = byId("document-dialog");
 const documentPreview = byId("document-preview");
@@ -32,6 +35,7 @@ const retryAnalysis = byId("retry-analysis");
 const newAnalysis = byId("new-analysis");
 const sendButton = byId("send");
 const privacyText = byId("privacy-text");
+const localChatEntry = byId("local-chat-entry");
 const chatScroll = byId("chat-scroll");
 const messages = byId("messages");
 const main = document.querySelector(".main");
@@ -44,9 +48,12 @@ const folders = new Map([
 const connectedMode = location.protocol !== "file:";
 const activeRequests = new Set();
 const rulesUploads = new Set();
-const offlinePdfGreeting = "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF. Разбор загруженных документов пока не подключён.";
+const connectedPdfGreeting = "Полис добавлен. Задайте вопрос о договоре или опишите событие.";
+const offlinePdfGreeting = "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF.";
 const previousGreetings = [
+  connectedPdfGreeting,
   offlinePdfGreeting,
+  "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF. Разбор загруженных документов пока не подключён.",
   "Полис добавлен. Выберите событие и опишите, что произошло.",
   "Полис добавлен. Опишите, что произошло с автомобилем.",
 ];
@@ -219,14 +226,14 @@ byId("name-form").addEventListener("submit", (event) => {
   saveName(name, chatFolder.value);
 });
 
-function newChat(folderId, chooseFolder = false) {
+function newChat(folderId) {
   editName({
     title: "Новый чат",
     name: "Новый чат",
-    folderId: chooseFolder ? folderId : undefined,
+    folderId,
     action: "Создать чат",
     submit(name, selected) {
-      const chat = { id: crypto.randomUUID(), name, category: chooseFolder ? selected : folderId };
+      const chat = { id: crypto.randomUUID(), name, category: selected };
       chats.set(chat.id, chat);
       void save("policies", chat);
       openChat(chat);
@@ -249,7 +256,7 @@ byId("add-folder").addEventListener("click", () => {
     },
   });
 });
-byId("new-chat").addEventListener("click", () => newChat(category, true));
+byId("new-chat").addEventListener("click", () => newChat(category));
 renameChat.addEventListener("click", () => {
   const chat = currentChat;
   editName({
@@ -307,13 +314,6 @@ function renderFolders() {
     }
     if (!list.children.length) list.append(create("li", "Пока нет чатов", "empty"));
 
-    const actions = create("div", "", "folder-actions");
-    const addChat = create("button", "+ Чат");
-    addChat.type = "button";
-    addChat.setAttribute("aria-label", "Новый чат в папке «" + folder.name + "»");
-    addChat.setAttribute("aria-haspopup", "dialog");
-    addChat.addEventListener("click", () => newChat(folder.id));
-
     const renameFolder = create("button", "", "icon-button folder-rename");
     renameFolder.id = "folder-rename-" + folder.id;
     renameFolder.type = "button";
@@ -335,8 +335,7 @@ function renderFolders() {
     });
 
     header.append(toggle, renameFolder);
-    actions.append(addChat);
-    content.append(list, actions);
+    content.append(list);
     group.append(header, content);
     folderList.append(group);
   }
@@ -354,7 +353,7 @@ function updateChatHeader() {
 }
 
 function greeting() {
-  return connectedMode ? "Полис добавлен. Задайте вопрос о договоре или опишите событие." : offlinePdfGreeting;
+  return connectedMode ? connectedPdfGreeting : offlinePdfGreeting;
 }
 
 function activate(chat) {
@@ -408,7 +407,7 @@ function renderChat() {
       avatar.append(icon("shield"));
       row.append(avatar);
     }
-    const text = connectedMode && message === history[0] && previousGreetings.includes(message.text)
+    const text = chat?.file && message === history[0] && message.role === "assistant" && previousGreetings.includes(message.text)
       ? greeting()
       : message.text;
     const bubble = create("div", text, "bubble");
@@ -432,6 +431,7 @@ function renderChat() {
   chatScroll.scrollTop = displayed.length ? chatScroll.scrollHeight : 0;
   composer.hidden = !canSend;
   analysisActions.hidden = !canSend;
+  localChatEntry.hidden = connectedMode;
   attachRules.disabled = busy || uploading;
   attachRules.textContent = chat?.activeRulesId ? "Заменить PDF правил" : "Приложить PDF правил";
   retryAnalysis.hidden = !chat?.retryAnalysis || chat.needsRules;
@@ -441,7 +441,7 @@ function renderChat() {
   sendButton.disabled = busy || uploading;
   question.placeholder = chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : "Задайте вопрос о договоре или опишите событие…";
   question.setAttribute("aria-label", question.placeholder);
-  privacyText.textContent = canSend && connectedMode
+  privacyText.textContent = canSend
     ? "Описание события, уточнения и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
     : "Файлы хранятся в браузере.";
 }
@@ -648,7 +648,7 @@ byId("category-form").addEventListener("submit", (event) => {
   void save("policies", chat);
   categoryDialog.close();
   activate(chat);
-  activeButton.focus();
+  (connectedMode ? question : activeButton).focus();
 });
 categoryDialog.addEventListener("close", () => { pendingFile = null; });
 
@@ -696,13 +696,41 @@ function profileName() {
 function showProfile(name) {
   byId("account-name").textContent = name;
   byId("avatar").textContent = Array.from(name)[0].toLocaleUpperCase("ru");
+  accountButton.setAttribute("aria-label", name + " — меню аккаунта");
 }
 
-byId("account").addEventListener("click", () => {
+function setAccountMenu(open) {
+  if (accountMenu.hidden === !open) return;
+  accountMenu.hidden = !open;
+  accountButton.setAttribute("aria-expanded", String(open));
+}
+
+function openAccountDialog(dialog) {
+  accountButton.focus();
+  setAccountMenu(false);
+  dialog.showModal();
+}
+
+accountButton.addEventListener("click", () => setAccountMenu(accountMenu.hidden));
+accountControl.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || accountMenu.hidden) return;
+  event.stopPropagation();
+  accountButton.focus();
+  setAccountMenu(false);
+});
+accountControl.addEventListener("focusout", event => {
+  if (event.relatedTarget && !accountControl.contains(event.relatedTarget)) setAccountMenu(false);
+});
+document.addEventListener("pointerdown", event => {
+  if (!accountControl.contains(event.target)) setAccountMenu(false);
+});
+
+byId("open-account").addEventListener("click", () => {
   const name = profileName();
   byId("profile-name").value = name === "Гость" ? "" : name;
-  accountDialog.showModal();
+  openAccountDialog(accountDialog);
 });
+byId("open-settings").addEventListener("click", () => openAccountDialog(byId("settings-dialog")));
 byId("account-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const name = byId("profile-name").value.trim() || "Гость";
