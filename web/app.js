@@ -48,6 +48,7 @@ const offlinePdfGreeting = "Полис добавлен. Нажмите на н�
 const previousGreetings = [
   offlinePdfGreeting,
   "Полис добавлен. Выберите событие и опишите, что произошло.",
+  "Полис добавлен. Опишите, что произошло с автомобилем.",
 ];
 const chats = new Map();
 const openFolders = new Set(["КАСКО"]);
@@ -353,7 +354,7 @@ function updateChatHeader() {
 }
 
 function greeting() {
-  return connectedMode ? "Полис добавлен. Опишите, что произошло с автомобилем." : offlinePdfGreeting;
+  return connectedMode ? "Полис добавлен. Задайте вопрос о договоре или опишите событие." : offlinePdfGreeting;
 }
 
 function activate(chat) {
@@ -438,7 +439,7 @@ function renderChat() {
   newAnalysis.hidden = !(chat?.pendingAnalysis || chat?.retryAnalysis);
   newAnalysis.disabled = busy || uploading;
   sendButton.disabled = busy || uploading;
-  question.placeholder = chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : "Опишите, что произошло…";
+  question.placeholder = chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : "Задайте вопрос о договоре или опишите событие…";
   question.setAttribute("aria-label", question.placeholder);
   privacyText.textContent = canSend && connectedMode
     ? "Описание события, уточнения и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
@@ -460,7 +461,7 @@ function assistantReply(result) {
       return { role: "assistant", text: [result.message, result.question].filter(Boolean).join("\n") };
     }
     const heading = result.status === "insufficient_evidence" ? "Недостаточно данных\n" : "";
-    return { role: "assistant", text: heading + result.message, retryable: result.retryable === true };
+    return { role: "assistant", text: heading + result.message, citations: result.citations, retryable: result.retryable === true };
   }
   const verdict = result.verdict;
   const heading = verdict.outcome === "payout" ? "Выплата" : "Отказ";

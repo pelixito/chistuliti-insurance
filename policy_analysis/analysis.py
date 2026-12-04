@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from policy_analysis.agent.verdict_agent import clarification_question, run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
+from policy_analysis.document_questions import answer_document_question
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
 from policy_analysis.registry import matches_rule_edition, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
@@ -24,8 +25,10 @@ TEMPORARY_ERROR_MESSAGE = "GigaChat временно недоступен. По�
 MODEL_TIMEOUT = 8
 ANALYSIS_BUDGET = 35
 LOG = logging.getLogger(__name__)
-EVENT_INSTRUCTIONS = """Определи вид страхового события из описания и ответов пользователя.
-Допустимые значения event_id: hail (повреждение градом), wear (естественный износ), theft (угон или кража автомобиля), unclear, unsupported.
+EVENT_INSTRUCTIONS = """Определи, пользователь спрашивает о тексте договора или хочет проверить конкретное событие.
+Допустимые значения event_id: document_question, hail (повреждение градом), wear (естественный износ), theft (угон или кража автомобиля), unclear, unsupported.
+Выбери document_question для справочного вопроса о тексте, например «В течение скольких дней платит страховщик?», «Когда страховщик освобождается от выплаты?», «Что нужно предоставить при угоне?».
+Если пользователь описывает свой случай и хочет узнать, будет ли выплата, определи вид события. Например, «Мне выплатят, если вчера угнали машину?» — theft.
 Учитывай смысл, опечатки и отрицания. Не считай само упоминание слова подтверждением события.
 Если причина неизвестна или описано несколько событий и неясно, какое проверять, выбери unclear.
 Если описано конкретное событие другого вида, выбери unsupported. Не подгоняй ситуацию под имеющиеся варианты.
@@ -108,7 +111,7 @@ def conversation_facts(payload):
 def detect_event(facts, model):
     reply = model.invoke([SystemMessage(content=EVENT_INSTRUCTIONS), HumanMessage(content=facts)])
     event_id = json.loads(reply.content)["event_id"]
-    if event_id not in (*SUPPORTED_EVENTS, "unclear", "unsupported"):
+    if event_id not in (*SUPPORTED_EVENTS, "unclear", "unsupported", "document_question"):
         raise ValueError("Неизвестный тип события")
     return event_id
 
@@ -144,6 +147,36 @@ def analyze(payload, model_factory):
         raise RequestError(400, "Не удалось прочитать тип события.")
     facts = conversation_facts(payload)
     policy = read_uploaded_policy(payload)
+    model = None
+    if event_id is None:
+        model = WebModel(model_factory())
+        try:
+            event_id = detect_event(facts, model)
+        except Exception as error:
+            LOG.warning("Запрос не классифицирован: %s", type(error).__name__)
+            if model.retryable:
+                return {"status": "error", "verdict": None, "retryable": True,
+                        "message": TEMPORARY_ERROR_MESSAGE}
+            return {"status": "error", "verdict": None,
+                    "message": "Не удалось определить, о чём запрос. Попробуйте переформулировать."}
+        if event_id == "document_question":
+            model.stage = "ответ по договору"
+            try:
+                return answer_document_question(policy, facts, model)
+            except Exception as error:
+                LOG.warning("Ответ по договору не получен: %s", type(error).__name__)
+                if model.retryable:
+                    return {"status": "error", "verdict": None, "retryable": True,
+                            "message": TEMPORARY_ERROR_MESSAGE}
+                return {"status": "error", "verdict": None,
+                        "message": "Не удалось получить ответ по договору. Попробуйте переформулировать вопрос."}
+        if event_id == "unclear":
+            question = "Что именно произошло с автомобилем?"
+            return {"status": "insufficient_evidence", "verdict": None, "message": None, "question": question}
+        if event_id == "unsupported":
+            return {"status": "insufficient_evidence", "verdict": None,
+                    "message": "Для этого вида события проверка пока недоступна."}
+
     rules = None
     required_rules, edition = rule_reference(policy)
     if required_rules:
@@ -157,27 +190,8 @@ def analyze(payload, model_factory):
             except RequestError as error:
                 raise RequestError(error.status, f"Файл правил. {error}") from error
         if rules is None or not matches_rule_edition(rules, edition):
-            return {"status": "insufficient_evidence", "verdict": None, "requires_rules": True,
+            return {"status": "insufficient_evidence", "verdict": None, "requires_rules": True, "event_id": event_id,
                     "message": f"Приложите PDF правил страхования редакции {edition}, на которую ссылается полис."}
-
-    model = None
-    if event_id is None:
-        model = WebModel(model_factory())
-        try:
-            event_id = detect_event(facts, model)
-        except Exception as error:
-            LOG.warning("Событие не определено: %s", type(error).__name__)
-            if model.retryable:
-                return {"status": "error", "verdict": None, "retryable": True,
-                        "message": TEMPORARY_ERROR_MESSAGE}
-            return {"status": "error", "verdict": None,
-                    "message": "Не удалось определить событие с помощью GigaChat."}
-        if event_id == "unclear":
-            question = "Что именно произошло с автомобилем?"
-            return {"status": "insufficient_evidence", "verdict": None, "message": None, "question": question}
-        if event_id == "unsupported":
-            return {"status": "insufficient_evidence", "verdict": None,
-                    "message": "Для этого вида события проверка пока недоступна."}
 
     clauses = select_policy_clauses(policy, event_id)
     if rules is not None:

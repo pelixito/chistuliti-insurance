@@ -19,9 +19,9 @@ Copy-Item .env.example .env
 python -m policy_analysis.web
 ~~~
 
-Откройте [Мои полисы](http://127.0.0.1:8765/workspace.html) и добавьте PDF до 25 МБ. В GigaChat передаются описание события, ответы на уточняющие вопросы и выбранные фрагменты PDF. Используйте обезличенные данные. [Редактор черновика](web/draft.html) можно открыть отдельно.
+Откройте [Мои полисы](http://127.0.0.1:8765/workspace.html) и добавьте PDF до 25 МБ. Задайте вопрос о тексте договора или опишите событие КАСКО. На вопрос о договоре чат отвечает по загруженному PDF и показывает цитату со страницей. В GigaChat передаются вопрос или описание события, ответы на уточняющие вопросы и выбранные фрагменты PDF. Используйте обезличенные данные. [Редактор черновика](web/draft.html) можно открыть отдельно.
 
-Если полис ссылается на правила, нажмите **«Приложить PDF правил»** и выберите файл нужной редакции. Для учебного угона используйте [полис КАСКО](https://github.com/pelixito/chistuliti-insurance/blob/ff954b51f26f73c0ae0c5b0aea4f7c769fe42f0c/examples/pilot/kasko-policy.pdf) и [правила редакции 1](https://github.com/pelixito/chistuliti-insurance/blob/ff954b51f26f73c0ae0c5b0aea4f7c769fe42f0c/examples/pilot/kasko-rules-v1.pdf). Если чат уже запросил документ, нажмите **«Повторить проверку»** после загрузки.
+Если для проверки события полис ссылается на правила, нажмите **«Приложить PDF правил»** и выберите файл нужной редакции. Для учебного угона используйте [полис КАСКО](https://github.com/pelixito/chistuliti-insurance/blob/ff954b51f26f73c0ae0c5b0aea4f7c769fe42f0c/examples/pilot/kasko-policy.pdf) и [правила редакции 1](https://github.com/pelixito/chistuliti-insurance/blob/ff954b51f26f73c0ae0c5b0aea4f7c769fe42f0c/examples/pilot/kasko-rules-v1.pdf). Если чат уже запросил документ, нажмите **«Повторить проверку»** после загрузки.
 
 ## Где лежит код
 
