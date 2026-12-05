@@ -159,7 +159,7 @@ def _separate_rules(body: str, theft_schedule: ClauseFragment | None):
 
 
 def _matching_clauses(
-    document: Policy, source_details: dict, event: str, *, fallback_deductibles=None,
+    document: Policy, source_details: dict, event: str, *, fallback_deductibles=None, check_period=True,
 ):
     groups: dict[int, list[ClauseFragment]] = defaultdict(list)
     for index, fragment in enumerate(document.clause_fragments, 1):
@@ -168,13 +168,14 @@ def _matching_clauses(
     general_deductibles = _general_deductibles(document, source_details, {}) or fallback_deductibles or {}
     general_periods: dict[tuple[str, str, bool], list[ClauseFragment]] = {}
     unresolved_period = False
-    for fragments in groups.values():
-        text = "\n".join(fragment.text for fragment in fragments)
-        for candidate in _general_period_texts(text):
-            if period := period_from_text(candidate):
-                general_periods[period] = fragments
-            else:
-                unresolved_period = True
+    if check_period:
+        for fragments in groups.values():
+            text = "\n".join(fragment.text for fragment in fragments)
+            for candidate in _general_period_texts(text):
+                if period := period_from_text(candidate):
+                    general_periods[period] = fragments
+                else:
+                    unresolved_period = True
 
     theft_schedule = None
     if event == "theft" and source_details["document_kind"] == "policy":
@@ -213,7 +214,7 @@ def _matching_clauses(
                 if split_rules:
                     supporting.extend(replace(original, text=sentence) for sentence in context)
                 terms = {}
-                if kind == "coverage":
+                if kind == "coverage" and check_period:
                     if period := period_from_text(money_text):
                         period_sources = [fragment, *supporting]
                     elif not PERIOD_LABEL.search(money_text) and not unresolved_period and len(general_periods) == 1:
@@ -227,11 +228,11 @@ def _matching_clauses(
                         supporting.extend(part for part in period_sources if part != fragment and part not in supporting)
                     elif general_periods or unresolved_period or PERIOD_LABEL.search(money_text):
                         terms["period_conflict"] = True
-                    if amounts["deductible_rub"] is not None:
-                        evidence = next((part for part in (fragment, *supporting)
-                                         if _MONEY["deductible_rub"].search(part.text)), fragment)
-                        terms["deductible"] = {"kind": deductible_type(money_text),
-                                               "evidence": _quote(evidence, document, source_details)}
+                if kind == "coverage" and amounts["deductible_rub"] is not None:
+                    evidence = next((part for part in (fragment, *supporting)
+                                     if _MONEY["deductible_rub"].search(part.text)), fragment)
+                    terms["deductible"] = {"kind": deductible_type(money_text),
+                                           "evidence": _quote(evidence, document, source_details)}
                 supporting_quotes = [_quote(part, document, source_details) for part in supporting]
                 if kind == "coverage" and _NO_DEDUCTIBLE.search(money_text):
                     if amounts["deductible_rub"] is not None:
@@ -259,14 +260,15 @@ def _matching_clauses(
 
 
 def select_policy_clauses(
-    document: Policy, event_id: str, *, document_kind: str = "policy", rules: Policy | None = None,
+    document: Policy, event_id: str, *, document_kind: str = "policy", rules: Policy | None = None, check_period=True,
 ) -> list[dict]:
     """Подобрать условия из загруженного полиса по учебному событию."""
     source_details = {"document_kind": document_kind}
     if rules is None:
-        return list(_matching_clauses(document, source_details, event_id))
+        return list(_matching_clauses(document, source_details, event_id, check_period=check_period))
     rules_source = {"document_kind": "rules"}
     fallback = _general_deductibles(rules, rules_source, rule_overrides(document))
-    individual = list(_matching_clauses(document, source_details, event_id, fallback_deductibles=fallback))
-    public = list(_matching_clauses(rules, rules_source, event_id))
+    individual = list(_matching_clauses(document, source_details, event_id,
+                                       fallback_deductibles=fallback, check_period=check_period))
+    public = list(_matching_clauses(rules, rules_source, event_id, check_period=check_period))
     return apply_policy_precedence(document, individual, public)

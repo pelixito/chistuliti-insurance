@@ -62,6 +62,10 @@ def period_from_text(text: str) -> tuple[str, str, bool] | None:
     return next(iter(periods)) if len(periods) == 1 else None
 
 
+def without_policy_period(text: str) -> str:
+    return _PERIOD.sub("", text)
+
+
 def deductible_type(text: str) -> str | None:
     kinds = {match["kind"].casefold() for match in _DEDUCTIBLE_TYPE.finditer(text)}
     return next(iter(kinds)) if len(kinds) == 1 else None

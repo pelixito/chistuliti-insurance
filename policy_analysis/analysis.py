@@ -25,6 +25,7 @@ MAX_PDF_BYTES = 25 * 1024 * 1024
 TEMPORARY_ERROR_MESSAGE = "GigaChat временно недоступен. Повторите проверку чуть позже."
 MODEL_TIMEOUT = 8
 ANALYSIS_BUDGET = 35
+CHECK_CLAIM_PERIOD = False
 LOG = logging.getLogger(__name__)
 EVENT_QUESTION = "Что именно произошло с автомобилем?"
 _DOCUMENT_CUE = re.compile(
@@ -404,7 +405,7 @@ def analyze_case(payload, policy, get_model, classification=None):
     if required is not None:
         return {**required, "event_id": event_id}
 
-    clauses = select_policy_clauses(policy, event_id, rules=rules)
+    clauses = select_policy_clauses(policy, event_id, rules=rules, check_period=CHECK_CLAIM_PERIOD)
     if not clauses:
         return {"status": "insufficient_evidence", "verdict": None, "event_id": event_id,
                 "message": "В этом PDF не найдены условия для описанного события."}
@@ -412,7 +413,8 @@ def analyze_case(payload, policy, get_model, classification=None):
         model = get_model()
     model.stage = "вердикт или проверка фактов"
     case_facts = read_case_facts(payload["facts"], payload.get("clarifications", []))
-    result = run_agent(event_id, facts, clauses, model, ask_questions=True, case_facts=case_facts)
+    result = run_agent(event_id, facts, clauses, model, ask_questions=True, case_facts=case_facts,
+                       check_period=CHECK_CLAIM_PERIOD)
     if result["status"] == "error":
         LOG.warning("Анализ завершился ошибкой: %s", result["message"])
         result = model_problem(model) or result

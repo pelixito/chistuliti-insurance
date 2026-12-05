@@ -37,6 +37,7 @@ class Model:
 
 
 class PolicyAnalysisTests(unittest.TestCase):
+    @patch("policy_analysis.analysis.CHECK_CLAIM_PERIOD", True)
     def test_collision_clarification_uses_the_same_claim_and_original_period(self):
         policy = policy_with_pages(
             "Срок и территория 15.12.2026–14.12.2027, Российская Федерация. Покрытие включает хищение.",
@@ -304,6 +305,7 @@ class PolicyAnalysisTests(unittest.TestCase):
         self.assertEqual(result["verdict"]["source"]["page"], 2)
         self.assertIn(result["verdict"]["quote"], policy.pages[1].text)
 
+    @patch("policy_analysis.analysis.CHECK_CLAIM_PERIOD", True)
     def test_contract_period_beside_theft_coverage_applies_to_hail(self):
         policy = policy_with_pages(
             "1.1. Договор действует с 01.01.2026 по 30.06.2026 включительно. Угон автомобиля покрывается.",
@@ -351,6 +353,7 @@ class PolicyAnalysisTests(unittest.TestCase):
         self.assertEqual(result["verdict"]["outcome"], "payout")
         self.assertEqual(result["verdict"]["source"]["document_kind"], "policy")
 
+    @patch("policy_analysis.analysis.CHECK_CLAIM_PERIOD", True)
     def test_analysis_uses_date_and_amount_from_separate_clarifications(self):
         policy = policy_with_pages(
             "1.1. Договор действует с 01.01.2026 по 31.12.2026.",
@@ -371,6 +374,29 @@ class PolicyAnalysisTests(unittest.TestCase):
         parse.assert_called_once_with(b"fixture", "policy.pdf")
         self.assertEqual(result["verdict"]["outcome"], "payout")
         self.assertEqual({citation["source"]["page"] for citation in result["verdict"]["citations"]}, {1, 2, 3})
+
+    def test_claim_skips_policy_period_and_still_checks_deductible(self):
+        separate_period = "1.1. Договор действует с 01.01.2026 по 31.12.2026."
+        coverage = "2.1. Покрывается ущерб от града."
+        deductible = "3.1. Безусловная франшиза 15 000 руб."
+        for pages in ((separate_period, coverage, deductible),
+                      (coverage + " " + separate_period.removeprefix("1.1. ") + " " + deductible.removeprefix("3.1. "),)):
+            policy = policy_with_pages(*pages)
+            for facts, outcome in (
+                ("Машину побило градом. Ущерб 20 000 руб.", "payout"),
+                ("Машину побило градом. Дата события 01.01.2027. Ущерб 20 000 руб.", "payout"),
+                ("Машину побило градом. Дата события 01.01.2027. Ущерб 10 000 руб.", "denied"),
+            ):
+                with self.subTest(pages=pages, facts=facts):
+                    model = Model(["confirmed"])
+                    with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), \
+                         patch.object(model, "invoke", wraps=model.invoke) as model_call:
+                        result = analyze({"facts": facts, "event_id": "hail"}, lambda: model)
+                    model_input = json.loads(model_call.call_args.args[0][-1].content)
+                    self.assertNotIn("31.12.2026", json.dumps(model_input["clauses"]))
+                    self.assertEqual(result["verdict"]["outcome"], outcome)
+                    self.assertIsNone(result.get("question"))
+                    self.assertIn(result["verdict"]["quote"], pages[result["verdict"]["source"]["page"] - 1])
 
     def test_no_claim_verdict_when_event_remains_unclear(self):
         policy = policy_with_pages("2.1. Покрывается ущерб от града.")

@@ -7,7 +7,7 @@ from typing import TypedDict
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 
-from policy_analysis.conditions import DATE_QUESTION, LOSS_QUESTION, read_case_facts
+from policy_analysis.conditions import DATE_QUESTION, LOSS_QUESTION, read_case_facts, without_policy_period
 
 from .clause_explain import validate_clause
 
@@ -30,7 +30,7 @@ confirmed означает, что все условия пункта выпол
 refuted означает, что факты исключают применение пункта. unknown означает, что сведений недостаточно.
 Дай краткое объяснение в fact. При unknown задай в question один вопрос о недостающем факте.
 Если пользователь ответил, что не может установить факт, укажи question: null.
-Условия в полях period и deductible для покрытия проверяются программой. Оцени остальные условия пункта.
+Условия в поле deductible для покрытия проверяются программой. Оцени остальные условия пункта.
 В required_facts поле status содержит уже проверенную оценку факта.
 Ответь одним JSON-объектом вида
 {"facts":[{"clause_index":0,"fact":"Объяснение","status":"confirmed","question":null}]}
@@ -69,15 +69,34 @@ def insufficient(message, question=None):
     return result
 
 
-def assess_clauses(event_id, facts, clauses, model, required_facts):
+def assess_clauses(event_id, facts, clauses, model, required_facts, *, check_period=True):
     candidates = [{**clause, "index": index} for index, clause in enumerate(clauses)
                   if clause["kind"] in ("coverage", "exclusion")]
+    instructions = FACT_CHECK_INSTRUCTIONS
+    if check_period:
+        instructions += "\nУсловия в поле period также проверяются программой."
+    else:
+        instructions += (
+            "\nСрок действия полиса не участвует в оценке. Игнорируй его при определении статусов,"
+            " не запрашивай дату для проверки срока и не упоминай срок действия в объяснении."
+            " Пункт, который ограничивает выплату только сроком действия полиса, оцени как refuted."
+        )
+        for clause in candidates:
+            clause.pop("period", None)
+            clause.pop("period_conflict", None)
+            clause["quote"] = without_policy_period(clause["quote"])
+            clause["supporting_quotes"] = [
+                {**item, "quote": without_policy_period(item["quote"])}
+                for item in clause.get("supporting_quotes", [])
+            ]
+            if deductible := clause.get("deductible"):
+                clause["deductible"] = {"kind": deductible["kind"]}
     indices = [clause["index"] for clause in candidates]
     data = {"event_id": event_id, "facts": facts, "required_clause_indices": indices, "clauses": candidates}
     if required_facts is not None:
         data["required_facts"] = required_facts
     response = model.invoke([
-        SystemMessage(content=FACT_CHECK_INSTRUCTIONS),
+        SystemMessage(content=instructions),
         HumanMessage(content=json.dumps(data, ensure_ascii=False)),
     ])
     parsed = json.loads(response.content)
@@ -106,9 +125,9 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
     return assessments
 
 
-def check_coverage(clause, reason, case_facts):
-    period = clause.get("period")
-    if clause.get("period_conflict"):
+def check_coverage(clause, reason, case_facts, *, check_period=True):
+    period = clause.get("period") if check_period else None
+    if check_period and clause.get("period_conflict"):
         return insufficient("Не удалось однозначно определить применимый период действия по загруженным условиям.")
     if period:
         event_date = case_facts.get("event_date")
@@ -137,7 +156,7 @@ def check_coverage(clause, reason, case_facts):
     return decided("payout", reason, clause)
 
 
-def resolve_assessments(clauses, assessments, case_facts, ask_questions):
+def resolve_assessments(clauses, assessments, case_facts, ask_questions, *, check_period=True):
     missing = []
     payouts = []
     denials = []
@@ -155,7 +174,7 @@ def resolve_assessments(clauses, assessments, case_facts, ask_questions):
         elif status == "unknown":
             missing.append(insufficient(assessment["fact"], assessment["question"]))
         else:
-            result = check_coverage(clause, assessment["fact"], case_facts)
+            result = check_coverage(clause, assessment["fact"], case_facts, check_period=check_period)
             verdict = result["verdict"]
             if verdict and verdict["outcome"] == "denied":
                 denials.append(result)
@@ -176,11 +195,11 @@ def resolve_assessments(clauses, assessments, case_facts, ask_questions):
     return insufficient("В загруженных условиях не подтверждено применимое покрытие.")
 
 
-def build_agent(model):
+def build_agent(model, *, check_period=True):
     def assess(state):
         try:
             assessments = assess_clauses(state["event_id"], state["facts"], state["clauses"],
-                                        model, state.get("required_facts"))
+                                        model, state.get("required_facts"), check_period=check_period)
             return {"assessments": assessments}
         except (ValueError, KeyError, TypeError, AttributeError):
             return {"result": {"status": "error", "verdict": None,
@@ -194,7 +213,8 @@ def build_agent(model):
             return {}
         case_facts = state.get("case_facts") or read_case_facts(state["facts"])
         return {"result": resolve_assessments(state["clauses"], state["assessments"],
-                                              case_facts, state.get("ask_questions", False))}
+                                              case_facts, state.get("ask_questions", False),
+                                              check_period=check_period)}
 
     graph = StateGraph(AgentState)
     graph.add_node("assess", assess)
@@ -205,7 +225,9 @@ def build_agent(model):
     return graph.compile()
 
 
-def run_agent(event_id, facts, clauses, model, *, required_facts=None, ask_questions=False, case_facts=None):
+def run_agent(
+    event_id, facts, clauses, model, *, required_facts=None, ask_questions=False, case_facts=None, check_period=True,
+):
     """Проверить применимость пунктов и вынести вердикт по проверенным данным."""
     validate_agent_input(event_id, facts, clauses)
     if not any(clause["kind"] in ("coverage", "exclusion") for clause in clauses):
@@ -227,4 +249,4 @@ def run_agent(event_id, facts, clauses, model, *, required_facts=None, ask_quest
              "ask_questions": ask_questions}
     if case_facts is not None:
         state["case_facts"] = case_facts
-    return build_agent(model).invoke(state)["result"]
+    return build_agent(model, check_period=check_period).invoke(state)["result"]
