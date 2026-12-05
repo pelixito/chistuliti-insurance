@@ -403,8 +403,9 @@ function renderChat() {
   for (const message of displayed) {
     const row = create("div", "", "message " + message.role);
     if (message.role === "assistant") {
-      const avatar = create("span", "", "assistant-avatar");
-      avatar.append(icon("shield"));
+      const avatar = create("img", "", "assistant-avatar");
+      avatar.src = "assets/brand.svg?v=3";
+      avatar.alt = "Обломис";
       row.append(avatar);
     }
     const text = chat?.file && message === history[0] && message.role === "assistant" && previousGreetings.includes(message.text)
