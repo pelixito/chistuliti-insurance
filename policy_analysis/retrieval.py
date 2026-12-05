@@ -27,6 +27,14 @@ _COVERAGE = re.compile(
     r"\b(?:покрыва(?:ется|ются)|входит\s+в\s+покрытие|застрахован\w*\s+от"
     r"|страховым\s+случаем\s+является|покрываемые\s+риски\s*(?=:))\b", re.IGNORECASE,
 )
+_ALL_RISKS = re.compile(
+    r"(?<!не )\b(?:для\s+всех\s+(?:страховых\s+)?рисков|по\s+всем\s+(?:страховым\s+)?рискам)\b",
+    re.IGNORECASE,
+)
+_CONTRACT_PERIOD_LABEL = re.compile(
+    r"\b(?:(?:договор|полис|страхование)\s+действует|"
+    r"(?:срок|период)\s+действия\s+(?:договора|полиса|страхования))\b", re.IGNORECASE,
+)
 _MIXED_TITLE = re.compile(r"^[^\r\n]+\bи исключения\s*\r?\n", re.IGNORECASE)
 _THEFT_DEFINITION = re.compile(r"^хищением\s+призна[её]тся\b", re.IGNORECASE)
 _THEFT_SCHEDULE = re.compile(
@@ -39,6 +47,7 @@ _GENERAL_DEDUCTIBLE = re.compile(
     rf"(?:(?:общая|безусловная|условная)\s+)*{_DEDUCTIBLE_AMOUNT}\.?\s*$", re.IGNORECASE,
 )
 _NO_DEDUCTIBLE = re.compile(r"\b(?:без\s+франшизы|франшиза\s+не\s+применяется)\b", re.IGNORECASE)
+_GENERAL_NO_DEDUCTIBLE = re.compile(rf"(?:общая\s+)?{_NO_DEDUCTIBLE.pattern}\.?\s*$", re.IGNORECASE)
 _MONEY = {
     "limit_rub": re.compile(r"\bлимит(?:\s+выплаты)?\s*[:—–-]?\s*(\d[\d\s]*)\s*(?:руб|₽)", re.IGNORECASE),
     "deductible_rub": re.compile(rf"\b{_DEDUCTIBLE_AMOUNT}", re.IGNORECASE),
@@ -101,6 +110,32 @@ def _quote(fragment: ClauseFragment, document: Policy, source_details: dict) -> 
     }
 
 
+def _general_deductibles(document: Policy, source_details: dict, overrides: dict) -> dict:
+    deductibles = {}
+    for fragment in document.clause_fragments:
+        if fragment.section_id is not None or excluded_rule(fragment.source.clause_number, overrides) is not None:
+            continue
+        content = _CLAUSE_HEADING.sub("", fragment.text, count=1)
+        if match := _GENERAL_DEDUCTIBLE.fullmatch(content):
+            term = (int("".join(match[1].split())), deductible_type(content))
+        elif _GENERAL_NO_DEDUCTIBLE.fullmatch(content):
+            term = (0, None)
+        else:
+            continue
+        deductibles[term] = _quote(fragment, document, source_details)
+    return deductibles
+
+
+def _general_period_texts(text: str):
+    if not any(pattern.search(text) for pattern in _EVENTS.values()) or GLOBAL_PERIOD_LABEL.search(text):
+        if PERIOD_LABEL.search(text):
+            yield text
+    else:
+        for sentence in _SENTENCE_BREAK.split(text):
+            if _CONTRACT_PERIOD_LABEL.search(sentence) and not any(pattern.search(sentence) for pattern in _EVENTS.values()):
+                yield sentence
+
+
 def _money_values(pattern: re.Pattern, text: str) -> set[int]:
     return {int("".join(value.split())) for value in pattern.findall(text)}
 
@@ -124,29 +159,22 @@ def _separate_rules(body: str, theft_schedule: ClauseFragment | None):
 
 
 def _matching_clauses(
-    document: Policy, source_details: dict, event: str, overridden: tuple[str, ...],
+    document: Policy, source_details: dict, event: str, *, fallback_deductibles=None,
 ):
     groups: dict[int, list[ClauseFragment]] = defaultdict(list)
     for index, fragment in enumerate(document.clause_fragments, 1):
-        if fragment.source.clause_number not in overridden:
-            groups[fragment.section_id or -index].append(fragment)
+        groups[fragment.section_id or -index].append(fragment)
 
-    general_deductibles: dict[tuple[int, str | None], ClauseFragment] = {}
+    general_deductibles = _general_deductibles(document, source_details, {}) or fallback_deductibles or {}
     general_periods: dict[tuple[str, str, bool], list[ClauseFragment]] = {}
     unresolved_period = False
     for fragments in groups.values():
         text = "\n".join(fragment.text for fragment in fragments)
-        mentions_period = PERIOD_LABEL.search(text)
-        if mentions_period and (GLOBAL_PERIOD_LABEL.search(text) or not any(rx.search(text) for rx in _EVENTS.values())):
-            if period := period_from_text(text):
+        for candidate in _general_period_texts(text):
+            if period := period_from_text(candidate):
                 general_periods[period] = fragments
             else:
                 unresolved_period = True
-        if len(fragments) == 1:
-            fragment = fragments[0]
-            content = _CLAUSE_HEADING.sub("", fragment.text, count=1)
-            if match := _GENERAL_DEDUCTIBLE.fullmatch(content):
-                general_deductibles[(int("".join(match[1].split())), deductible_type(content))] = fragment
 
     theft_schedule = None
     if event == "theft" and source_details["document_kind"] == "policy":
@@ -172,7 +200,7 @@ def _matching_clauses(
                 related = event in events or (
                     not events and not split_rules and group_events == {event}
                 )
-                if not related and not (kind == "exclusion" and not events):
+                if not related and not (kind == "exclusion" and (not events or _ALL_RISKS.search(statement))):
                     continue
 
                 fragment = replace(original, text=statement) if split_rules else original
@@ -204,6 +232,7 @@ def _matching_clauses(
                                          if _MONEY["deductible_rub"].search(part.text)), fragment)
                         terms["deductible"] = {"kind": deductible_type(money_text),
                                                "evidence": _quote(evidence, document, source_details)}
+                supporting_quotes = [_quote(part, document, source_details) for part in supporting]
                 if kind == "coverage" and _NO_DEDUCTIBLE.search(money_text):
                     if amounts["deductible_rub"] is not None:
                         terms["deductible_conflict"] = True
@@ -211,25 +240,33 @@ def _matching_clauses(
                     if len(general_deductibles) == 1:
                         (amount, deductible_kind), evidence = next(iter(general_deductibles.items()))
                         amounts["deductible_rub"] = amount
-                        terms["deductible"] = {"kind": deductible_kind,
-                                               "evidence": _quote(evidence, document, source_details)}
-                        supporting.append(evidence)
+                        terms["deductible"] = {"kind": deductible_kind, "evidence": evidence}
+                        supporting_quotes.append(evidence)
                     elif general_deductibles:
                         terms["deductible_conflict"] = True
                 elif kind == "coverage" and amounts["deductible_rub"] is None:
                     terms["deductible_conflict"] = True
                 if kind == "coverage" and theft_schedule is not None and _THEFT_DEFINITION.match(statement):
-                    supporting.append(theft_schedule)
+                    supporting_quotes.append(_quote(theft_schedule, document, source_details))
 
                 yield {
                     "kind": kind,
                     **_quote(fragment, document, source_details),
                     **amounts,
                     **terms,
-                    "supporting_quotes": [_quote(part, document, source_details) for part in supporting],
+                    "supporting_quotes": supporting_quotes,
                 }
 
 
-def select_policy_clauses(document: Policy, event_id: str, *, document_kind: str = "policy") -> list[dict]:
+def select_policy_clauses(
+    document: Policy, event_id: str, *, document_kind: str = "policy", rules: Policy | None = None,
+) -> list[dict]:
     """Подобрать условия из загруженного полиса по учебному событию."""
-    return list(_matching_clauses(document, {"document_kind": document_kind}, event_id, ()))
+    source_details = {"document_kind": document_kind}
+    if rules is None:
+        return list(_matching_clauses(document, source_details, event_id))
+    rules_source = {"document_kind": "rules"}
+    fallback = _general_deductibles(rules, rules_source, rule_overrides(document))
+    individual = list(_matching_clauses(document, source_details, event_id, fallback_deductibles=fallback))
+    public = list(_matching_clauses(rules, rules_source, event_id))
+    return apply_policy_precedence(document, individual, public)

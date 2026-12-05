@@ -18,7 +18,7 @@ from policy_analysis.conditions import read_case_facts
 from policy_analysis.document_questions import answer_document_question, related_document_citations
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
 from policy_analysis.registry import find_registered_rules, is_rules_document, matches_policy_rules, rule_reference
-from policy_analysis.retrieval import SUPPORTED_EVENTS, apply_policy_precedence, select_policy_clauses
+from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
 
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
@@ -404,9 +404,7 @@ def analyze_case(payload, policy, get_model, classification=None):
     if required is not None:
         return {**required, "event_id": event_id}
 
-    clauses = select_policy_clauses(policy, event_id)
-    if rules is not None:
-        clauses = apply_policy_precedence(policy, clauses, select_policy_clauses(rules, event_id, document_kind="rules"))
+    clauses = select_policy_clauses(policy, event_id, rules=rules)
     if not clauses:
         return {"status": "insufficient_evidence", "verdict": None, "event_id": event_id,
                 "message": "В этом PDF не найдены условия для описанного события."}

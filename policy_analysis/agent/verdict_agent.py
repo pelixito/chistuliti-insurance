@@ -154,14 +154,15 @@ def resolve_assessments(clauses, assessments, case_facts, ask_questions):
             continue
         elif status == "unknown":
             missing.append(insufficient(assessment["fact"], assessment["question"]))
-        elif status == "confirmed":
+        else:
             result = check_coverage(clause, assessment["fact"], case_facts)
-            if result["status"] == "insufficient_evidence":
-                missing.append(result)
-            elif result["verdict"]["outcome"] == "denied":
+            verdict = result["verdict"]
+            if verdict and verdict["outcome"] == "denied":
                 denials.append(result)
-            else:
+            elif status == "confirmed" and verdict:
                 payouts.append(result)
+            elif status == "confirmed":
+                missing.append(result)
     if payouts and not unknown_exclusions:
         return payouts[0]
     missing = unknown_exclusions + missing

@@ -262,6 +262,62 @@ class PolicyAnalysisTests(unittest.TestCase):
         source = result["verdict"]["citations"][0]["source"]
         self.assertEqual((source["document_kind"], source["clause_number"]), ("rules", "12.1"))
 
+    def test_general_deductible_in_matching_rules_applies_to_policy_coverage(self):
+        rules = policy_with_pages(
+            'ПРАВИЛА КАСКО АО «Страховщик А»\nРедакция 1\n3.1. Безусловная франшиза 15 000 руб.'
+        )
+        cases = (
+            ("", "confirmed", "denied", "rules", "3.1"),
+            ("", "refuted", "denied", "rules", "3.1"),
+            (" Безусловная франшиза 5 000 руб.", "confirmed", "payout", "policy", "2.1"),
+            (" Без франшизы.", "confirmed", "payout", "policy", "2.1"),
+            ("\n4.1. Франшиза не применяется.", "confirmed", "payout", "policy", "2.1"),
+            ("\n4.1. Пункт 3.1 Правил не применяется.", "confirmed", "payout", "policy", "2.1"),
+        )
+        for condition, assessment, outcome, document, number in cases:
+            with self.subTest(condition=condition, assessment=assessment):
+                policy = policy_with_pages(
+                    '1.1. Применяются правила КАСКО АО «Страховщик А» редакции 1.\n'
+                    "2.1. Покрывается ущерб от града." + condition
+                )
+                with patch("policy_analysis.analysis.read_uploaded_policy", side_effect=[policy, rules]):
+                    result = analyze({"facts": "Машину побило градом. Ущерб 10 000 руб.",
+                                      "event_id": "hail", "rules_document": {}},
+                                     lambda: Model([assessment]))
+                self.assertEqual(result["rules_origin"], "attachment")
+                verdict = result["verdict"]
+                self.assertEqual(verdict["outcome"], outcome)
+                self.assertEqual((verdict["source"]["document_kind"], verdict["source"]["clause_number"]),
+                                 (document, number))
+                if document == "rules":
+                    self.assertIn(verdict["quote"], rules.pages[0].text)
+
+    def test_exclusion_for_all_risks_applies_to_hail_when_it_mentions_accidents(self):
+        policy = policy_with_pages(
+            "2.1. Покрывается ущерб от града.",
+            "3.1. Для всех страховых рисков, в том числе ДТП, ущерб во время автогонки не покрывается.",
+        )
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            result = analyze({"event_id": "hail", "facts": "Во время автогонки машину повредил град."},
+                             lambda: Model(["confirmed", "confirmed"]))
+        self.assertEqual(result["verdict"]["outcome"], "denied")
+        self.assertEqual(result["verdict"]["source"]["page"], 2)
+        self.assertIn(result["verdict"]["quote"], policy.pages[1].text)
+
+    def test_contract_period_beside_theft_coverage_applies_to_hail(self):
+        policy = policy_with_pages(
+            "1.1. Договор действует с 01.01.2026 по 30.06.2026 включительно. Угон автомобиля покрывается.",
+            "2.1. Покрывается ущерб от града.",
+        )
+        for assessment in ("confirmed", "refuted"):
+            with self.subTest(assessment=assessment):
+                with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+                    result = analyze({"event_id": "hail", "facts": "Машину побило градом. Дата события 01.07.2026."},
+                                     lambda: Model([assessment]))
+                self.assertEqual(result["verdict"]["outcome"], "denied")
+                self.assertEqual(result["verdict"]["source"]["clause_number"], "1.1")
+                self.assertIn(result["verdict"]["quote"], policy.pages[0].text)
+
     def test_registry_rules_are_consulted_after_an_explicit_reference(self):
         policy = policy_with_pages("Применяются правила КАСКО АО «Страховщик А» редакции 1.\n2. Угон покрывается.")
         rules = policy_with_pages("12.1. Угон не покрывается, если не переданы ключи.")
