@@ -4,19 +4,22 @@ import argparse
 import json
 import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from dotenv import load_dotenv
 
 from policy_analysis.agent.gigachat import create_model
 from policy_analysis.analysis import MAX_PDF_BYTES, MODEL_TIMEOUT, RequestError, analyze
 from policy_analysis.paths import GIGACHAT_CA_PATH, PROJECT_ROOT
+from policy_analysis.rule_index import semantic_search
 
 
 WEB_ROOT = PROJECT_ROOT / "web"
-MAX_REQUEST_BYTES = 4 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
+MAX_REQUEST_BYTES = 8 * ((MAX_PDF_BYTES + 2) // 3) + 64 * 1024
+RULES_INDEX = PROJECT_ROOT / ".chroma" / "public"
 STATIC_PATHS = frozenset({
     "/index.html", "/workspace.html", "/draft.html",
-    "/styles.css", "/home.css", "/draft.css", "/app.js", "/home.js", "/draft.js",
+    "/styles.css", "/home.css", "/draft.css", "/app.js", "/home.js", "/draft.js", "/rules.js",
     "/assets/brand.svg", "/assets/kasko-canopy.webp", "/assets/kasko-car-lighting.webp",
     "/assets/kasko-road-background.webp", "/assets/policy-desk.webp",
 })
@@ -30,7 +33,26 @@ def web_model():
     return create_model(timeout=MODEL_TIMEOUT, max_retries=0)
 
 
-def make_server(port=8765, *, model_factory=web_model):
+def search_rules(payload, directory):
+    if not isinstance(payload, dict):
+        raise RequestError(400, "Введите поисковый запрос.")
+    query = payload.get("query")
+    insurance_type = payload.get("insurance_type")
+    if not isinstance(query, str) or not query.strip() or len(query) > 400:
+        raise RequestError(400, "Введите запрос длиной до 400 символов.")
+    if not any(char.isalnum() for char in query):
+        raise RequestError(400, "Введите запрос, содержащий буквы или цифры.")
+    if insurance_type not in (None, "kasko", "osago", "dms"):
+        raise RequestError(400, "Выберите КАСКО, ОСАГО или ДМС.")
+    try:
+        return semantic_search(
+            directory, query.strip(), insurance_type=insurance_type, document_kind="rules",
+        )
+    except (OSError, ValueError) as error:
+        raise RequestError(503, "Поиск недоступен. Проверьте установку ChromaDB и пересоберите индекс правил.") from error
+
+
+def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX):
     class Handler(SimpleHTTPRequestHandler):
         timeout = 15
 
@@ -56,13 +78,19 @@ def make_server(port=8765, *, model_factory=web_model):
             self.wfile.write(data)
 
         def do_POST(self):
-            if self.path != "/api/analyze":
+            if self.path not in ("/api/analyze", "/api/search-rules"):
                 self.send_error(404)
                 return
+            searching = self.path == "/api/search-rules"
             try:
-                payload = self.read_request()
-                result = analyze(payload, model_factory)
-                status = 502 if result["status"] == "error" else 200
+                if searching:
+                    payload = self.read_request(max_bytes=8 * 1024)
+                    result = {"matches": search_rules(payload, rules_index)}
+                    status = 200
+                else:
+                    payload = self.read_request()
+                    result = analyze(payload, model_factory)
+                    status = 502 if result["status"] == "error" else 200
             except RequestError as error:
                 status = error.status
                 result = {"status": "error", "verdict": None, "message": str(error)}
@@ -71,7 +99,7 @@ def make_server(port=8765, *, model_factory=web_model):
                 result = {"status": "error", "verdict": None, "message": "Не удалось обработать запрос."}
             self.send_json(status, result)
 
-        def read_request(self):
+        def read_request(self, max_bytes=MAX_REQUEST_BYTES):
             host = self.headers.get("Host", "").lower()
             port = self.server.server_port
             allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -83,8 +111,8 @@ def make_server(port=8765, *, model_factory=web_model):
                 raise RequestError(415, "Ожидается запрос в формате JSON.")
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= MAX_REQUEST_BYTES:
-                    raise RequestError(413 if length > MAX_REQUEST_BYTES else 400, "Проверьте размер запроса.")
+                if not 0 < length <= max_bytes:
+                    raise RequestError(413 if length > max_bytes else 400, "Проверьте размер запроса.")
                 return json.loads(self.rfile.read(length))
             except RequestError:
                 raise
@@ -97,9 +125,10 @@ def make_server(port=8765, *, model_factory=web_model):
 def main():
     parser = argparse.ArgumentParser(description="Запустить локальный страховой чат.")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--rules-index", type=Path, default=RULES_INDEX, help="Каталог индекса публичных правил.")
     options = parser.parse_args()
     load_dotenv(PROJECT_ROOT / ".env")
-    with make_server(options.port) as server:
+    with make_server(options.port, rules_index=options.rules_index) as server:
         print(f"Откройте http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()

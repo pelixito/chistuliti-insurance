@@ -17,3 +17,6 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 include = ["policy_analysis*"]
+
+[project.optional-dependencies]
+search = ["chromadb>=1.5.9,<2"]

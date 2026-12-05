@@ -25,6 +25,9 @@ const documentPreview = byId("document-preview");
 const composer = byId("composer");
 const question = byId("question");
 const analysisActions = byId("analysis-actions");
+const attachRules = byId("attach-policy-rules");
+const rulesInput = byId("policy-rules-input");
+const rulesFileNotice = byId("rules-file-notice");
 const retryAnalysis = byId("retry-analysis");
 const newAnalysis = byId("new-analysis");
 const sendButton = byId("send");
@@ -40,10 +43,12 @@ const folders = new Map([
 ]);
 const connectedMode = location.protocol !== "file:";
 const activeRequests = new Set();
+const rulesUploads = new Set();
 const offlinePdfGreeting = "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF. Разбор загруженных документов пока не подключён.";
 const previousGreetings = [
   offlinePdfGreeting,
   "Полис добавлен. Выберите событие и опишите, что произошло.",
+  "Полис добавлен. Опишите, что произошло с автомобилем.",
 ];
 const chats = new Map();
 const openFolders = new Set(["КАСКО"]);
@@ -349,7 +354,7 @@ function updateChatHeader() {
 }
 
 function greeting() {
-  return connectedMode ? "Полис добавлен. Опишите, что произошло с автомобилем." : offlinePdfGreeting;
+  return connectedMode ? "Полис добавлен. Задайте вопрос о договоре или опишите событие." : offlinePdfGreeting;
 }
 
 function activate(chat) {
@@ -366,6 +371,8 @@ function activate(chat) {
   }
   updateChatHeader();
   fileError.hidden = true;
+  rulesFileNotice.textContent = "";
+  rulesFileNotice.hidden = true;
   question.value = "";
   question.setCustomValidity("");
   renderChat();
@@ -384,12 +391,17 @@ function openChat(chat) {
   target.focus();
 }
 
+function activeCase(chat) {
+  return chat?.caseAnalysis ?? chat?.pendingAnalysis;
+}
+
 function renderChat() {
   const chat = currentChat;
   const history = chat?.messages ?? [];
   const busy = activeRequests.has(chat?.id);
   const displayed = busy ? [...history, { role: "assistant", text: "Проверяю условия полиса…" }] : history;
   const canSend = Boolean(connectedMode && chat?.file);
+  const uploading = rulesUploads.has(chat?.id);
   byId("welcome").hidden = Boolean(chat?.file);
   byId("conversation").hidden = !displayed.length;
   messages.replaceChildren();
@@ -423,10 +435,16 @@ function renderChat() {
   }
   chatScroll.scrollTop = displayed.length ? chatScroll.scrollHeight : 0;
   composer.hidden = !canSend;
-  analysisActions.hidden = !canSend || busy || !(chat.pendingAnalysis || chat.retryAnalysis);
-  retryAnalysis.hidden = !chat?.retryAnalysis;
-  sendButton.disabled = busy;
-  question.placeholder = chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : "Опишите, что произошло…";
+  analysisActions.hidden = !canSend;
+  attachRules.disabled = busy || uploading;
+  attachRules.textContent = chat?.activeRulesId ? "Заменить PDF правил" : "Приложить PDF правил";
+  retryAnalysis.hidden = !chat?.retryAnalysis || chat.needsRules;
+  retryAnalysis.disabled = busy || uploading;
+  newAnalysis.hidden = !(activeCase(chat) || chat?.retryAnalysis);
+  newAnalysis.disabled = busy || uploading;
+  sendButton.disabled = busy || uploading;
+  question.placeholder = activeCase(chat)?.question ? "Ответьте на уточнение или задайте другой вопрос…"
+    : "Задайте вопрос о договоре или опишите событие…";
   question.setAttribute("aria-label", question.placeholder);
   privacyText.textContent = canSend && connectedMode
     ? "Описание события, уточнения и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
@@ -443,44 +461,33 @@ function encodePdf(file) {
 }
 
 function assistantReply(result) {
+  const rulesNote = result.rules_origin === "registry" ? "\nПравила подобраны по ссылке из договора." : "";
   if (!result.verdict) {
     if (result.question) {
       return { role: "assistant", text: [result.message, result.question].filter(Boolean).join("\n") };
     }
     const heading = result.status === "insufficient_evidence" ? "Недостаточно данных\n" : "";
-    return { role: "assistant", text: heading + result.message, retryable: result.retryable === true };
+    return { role: "assistant", text: heading + result.message + rulesNote, citations: result.citations, retryable: result.retryable === true };
   }
   const verdict = result.verdict;
   const heading = verdict.outcome === "payout" ? "Выплата" : "Отказ";
   const lines = [heading, verdict.reason];
   if (verdict.limit_rub != null) lines.push("Лимит: " + verdict.limit_rub.toLocaleString("ru-RU") + " ₽");
   if (verdict.deductible_rub != null) lines.push("Франшиза: " + verdict.deductible_rub.toLocaleString("ru-RU") + " ₽");
-  return { role: "assistant", text: lines.join("\n"), citations: verdict.citations };
+  return { role: "assistant", text: lines.join("\n") + rulesNote, citations: verdict.citations };
 }
 
 async function sendQuestion(text) {
   const chat = currentChat;
   const cleaned = text.trim();
-  if (!cleaned || activeRequests.has(chat?.id) || !connectedMode || !chat?.file) return;
-  const pending = chat.pendingAnalysis;
-  const input = pending ? {
-    ...pending.input,
-    clarifications: [...(pending.input.clarifications || []), { question: pending.question, answer: cleaned }],
-  } : { facts: cleaned };
-  const length = (input.clarifications || []).reduce(
-    (total, turn) => total + Array.from(turn.question).length + Array.from(turn.answer).length,
-    Array.from(input.facts).length,
-  );
-  if (length > 4000) {
-    question.setCustomValidity("Описание и уточнения слишком длинные. Сократите ответ или начните новый случай.");
-    question.reportValidity();
-    return;
-  }
+  if (!cleaned || activeRequests.has(chat?.id) || rulesUploads.has(chat?.id) || !connectedMode || !chat?.file) return;
+  const currentCase = activeCase(chat);
+  const input = currentCase ? { ...currentCase.input, message: cleaned, pending_question: currentCase.question }
+    : { facts: cleaned };
 
   chat.messages.push({ role: "user", text: cleaned });
   question.value = "";
   updateComposer();
-  delete chat.pendingAnalysis;
   await requestAnalysis(chat, input);
 }
 
@@ -489,11 +496,16 @@ async function requestAnalysis(chat, input) {
   const history = chat.messages;
   activeRequests.add(chat.id);
   chat.retryAnalysis = input;
+  delete chat.needsRules;
   void save("policies", chat);
   renderChat();
   let result;
   try {
     const payload = { ...input, filename: chat.fileName, pdf_base64: await encodePdf(file) };
+    const rules = chat.rulesDocuments?.[chat.activeRulesId];
+    if (rules) {
+      payload.rules_document = { filename: rules.name, pdf_base64: await encodePdf(rules.file) };
+    }
     const response = await fetch("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -506,10 +518,14 @@ async function requestAnalysis(chat, input) {
   }
   activeRequests.delete(chat.id);
   if (chat.file === file && chat.messages === history) {
-    const eventInput = result.event_id ? { ...input, event_id: result.event_id } : input;
     delete chat.retryAnalysis;
-    if (result.question) chat.pendingAnalysis = { input: eventInput, question: result.question };
-    if (result.retryable) chat.retryAnalysis = eventInput;
+    if (Object.hasOwn(result, "case_state")) {
+      delete chat.pendingAnalysis;
+      if (result.case_state) chat.caseAnalysis = result.case_state;
+      else delete chat.caseAnalysis;
+    }
+    if (result.retryable || result.requires_rules) chat.retryAnalysis = result.case_state?.input ?? input;
+    if (result.requires_rules) chat.needsRules = true;
     history.push(assistantReply(result));
     void save("policies", chat);
   }
@@ -537,35 +553,43 @@ composer.addEventListener("submit", (event) => {
 });
 retryAnalysis.addEventListener("click", () => {
   const chat = currentChat;
-  if (!chat?.retryAnalysis || activeRequests.has(chat.id)) return;
+  if (!chat?.retryAnalysis || chat.needsRules || activeRequests.has(chat.id) || rulesUploads.has(chat.id)) return;
   if (chat.messages.at(-1)?.retryable) chat.messages.pop();
   void requestAnalysis(chat, chat.retryAnalysis);
 });
 newAnalysis.addEventListener("click", () => {
   const chat = currentChat;
-  if (!chat || activeRequests.has(chat.id)) return;
+  if (!chat || activeRequests.has(chat.id) || rulesUploads.has(chat.id)) return;
+  delete chat.caseAnalysis;
   delete chat.pendingAnalysis;
   delete chat.retryAnalysis;
+  delete chat.needsRules;
   question.setCustomValidity("");
   void save("policies", chat);
   renderChat();
   question.focus();
 });
 
+async function validatePdf(file) {
+  if (!/\.pdf$/i.test(file.name)) return "Выберите файл в формате PDF.";
+  if (file.size > 25 * 1024 * 1024) return "Файл больше 25 МБ. Выберите PDF меньшего размера.";
+  try {
+    const header = await file.slice(0, 1024).text();
+    if (!header.includes("%PDF-")) return "Файл не похож на PDF. Выберите другой файл.";
+  } catch {
+    return "Не удалось прочитать файл. Попробуйте выбрать его снова.";
+  }
+  return "";
+}
+
 async function prepareFile(file) {
   if (!file || categoryDialog.open) return;
   fileError.hidden = true;
-  const showError = (message) => {
-    fileError.textContent = message;
+  const error = await validatePdf(file);
+  if (error) {
+    fileError.textContent = error;
     fileError.hidden = false;
-  };
-  if (!/\.pdf$/i.test(file.name)) return showError("Выберите файл в формате PDF.");
-  if (file.size > 25 * 1024 * 1024) return showError("Файл больше 25 МБ. Выберите PDF меньшего размера.");
-  try {
-    const header = await file.slice(0, 1024).text();
-    if (!header.includes("%PDF-")) return showError("Файл не похож на PDF. Выберите другой файл.");
-  } catch {
-    return showError("Не удалось прочитать файл. Попробуйте выбрать его снова.");
+    return;
   }
   if (categoryDialog.open) return;
   pendingFile = file;
@@ -616,6 +640,7 @@ byId("category-form").addEventListener("submit", (event) => {
   chat.fileName = pendingFile.name;
   delete chat.practice;
   delete chat.messages;
+  delete chat.caseAnalysis;
   delete chat.pendingAnalysis;
   delete chat.retryAnalysis;
   chats.set(chat.id, chat);
@@ -625,6 +650,39 @@ byId("category-form").addEventListener("submit", (event) => {
   activeButton.focus();
 });
 categoryDialog.addEventListener("close", () => { pendingFile = null; });
+
+attachRules.addEventListener("click", () => rulesInput.click());
+rulesInput.addEventListener("change", async () => {
+  const [file] = rulesInput.files;
+  rulesInput.value = "";
+  const chat = currentChat;
+  if (!file || !chat?.file || activeRequests.has(chat.id) || rulesUploads.has(chat.id)) return;
+  rulesUploads.add(chat.id);
+  renderChat();
+  let notice = "";
+  try {
+    notice = await validatePdf(file);
+    if (!notice) {
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      chat.rulesDocuments ??= {};
+      chat.rulesDocuments[id] = { name: file.name, file: file.slice(0, file.size, "application/pdf") };
+      chat.activeRulesId = id;
+      delete chat.needsRules;
+      void save("policies", chat);
+      notice = "Приложены правила: " + file.name;
+    }
+  } catch {
+    notice = "Не удалось приложить файл правил. Выберите PDF снова.";
+  } finally {
+    rulesUploads.delete(chat.id);
+    if (currentChat?.id === chat.id) {
+      rulesFileNotice.textContent = notice;
+      rulesFileNotice.hidden = !notice;
+      renderChat();
+    }
+  }
+});
 
 function profileName() {
   try {
@@ -657,9 +715,20 @@ byId("account-form").addEventListener("submit", (event) => {
 });
 
 function openDocument(chat, source = {}) {
-  if (!chat.file) return;
-  const filename = source.source_file ?? chat.fileName ?? chat.name;
-  previewUrl = URL.createObjectURL(chat.file);
+  const rules = source.document_kind === "rules" ? chat.rulesDocuments?.[source.document_id] : null;
+  const file = source.document_kind === "rules" ? rules?.file : chat.file;
+  if (!file) {
+    if (source.document_kind === "rules" && source.pdf_url) {
+      const url = new URL(source.pdf_url, location.href);
+      if (url.protocol === "https:" || url.protocol === "http:") {
+        if (Number.isInteger(source.page)) url.hash = "page=" + source.page;
+        window.open(url.href, "_blank", "noopener,noreferrer");
+      }
+    }
+    return;
+  }
+  const filename = source.source_file ?? rules?.name ?? chat.fileName ?? chat.name;
+  previewUrl = URL.createObjectURL(file);
   const view = create("iframe");
   view.src = Number.isInteger(source.page) ? previewUrl + "#page=" + source.page : previewUrl;
   view.title = "Предпросмотр PDF";

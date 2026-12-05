@@ -8,14 +8,16 @@ def attach_citations(agent_input: dict, result: dict) -> dict:
     verdict = result["verdict"]
     clauses = agent_input["clauses"]
     matched = [
-        clause for clause in clauses
-        if clause["quote"] == verdict["quote"] and clause["source"] == verdict["source"]
+        (clause, source)
+        for clause in clauses
+        for source in (clause, *clause.get("supporting_quotes", []))
+        if source["quote"] == verdict["quote"] and source["source"] == verdict["source"]
     ]
     if not matched:
         raise ValueError("Цитата вердикта отсутствует в исходных Clause.")
-    primary = matched[0]
+    clause, primary = matched[0]
     evidence = [("basis", primary)]
-    evidence.extend(("continuation", item) for item in primary.get("supporting_quotes", []))
+    evidence.extend(("continuation", item) for item in clause.get("supporting_quotes", []))
 
     citations = []
     seen = set()

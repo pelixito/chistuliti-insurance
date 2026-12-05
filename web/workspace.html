@@ -8,7 +8,8 @@
   <title>Мои полисы · Страховой разбор</title>
   <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
-  <script src="app.js?v=6" defer></script>
+  <script src="app.js?v=8" defer></script>
+  <script src="rules.js" defer></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -51,6 +52,7 @@
           <button class="icon-button side-toggle" id="close-sidebar" type="button" aria-label="Свернуть боковую панель"><svg><use href="#panel"/></svg></button>
         </div>
         <button class="add-folder" id="add-folder" type="button" aria-haspopup="dialog">+ Новая папка</button>
+        <button class="add-folder" id="open-rules" type="button" aria-haspopup="dialog">Поиск по правилам</button>
         <div id="folders"></div>
       </nav>
     </aside>
@@ -87,9 +89,11 @@
       <footer class="chat-footer">
         <div class="content-width">
           <div class="analysis-actions" id="analysis-actions" hidden>
+            <button type="button" id="attach-policy-rules">Приложить PDF правил</button>
             <button type="button" id="retry-analysis" hidden>Повторить проверку</button>
-            <button type="button" id="new-analysis">Начать новый случай</button>
+            <button type="button" id="new-analysis" hidden>Начать новый случай</button>
           </div>
+          <p class="storage-notice" id="rules-file-notice" role="status" hidden></p>
           <form class="composer" id="composer" hidden>
             <textarea id="question" rows="1" maxlength="4000" placeholder="Опишите, что произошло…" aria-label="Описание события" required></textarea>
             <button class="send-button" id="send" type="submit" aria-label="Отправить вопрос"><svg><use href="#send-icon"/></svg></button>
@@ -102,6 +106,7 @@
   </div>
 
   <input type="file" id="file-input" accept=".pdf,application/pdf" hidden>
+  <input type="file" id="policy-rules-input" accept=".pdf,application/pdf" hidden>
 
   <dialog id="category-dialog" aria-labelledby="category-title">
     <form id="category-form">
@@ -140,6 +145,27 @@
   <dialog id="document-dialog" class="document-dialog" aria-labelledby="document-title">
     <div class="dialog-heading"><h2 id="document-title"></h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
     <div id="document-preview"></div>
+  </dialog>
+
+  <dialog id="rules-dialog" class="rules-dialog" aria-labelledby="rules-title">
+    <div class="dialog-heading">
+      <h2 id="rules-title">Публичные правила страхования</h2>
+      <button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button>
+    </div>
+    <form id="rules-form">
+      <label for="rules-query">Что найти в правилах</label>
+      <input id="rules-query" type="search" maxlength="400" placeholder="Например, угон автомобиля" required autofocus>
+      <label for="rules-type">Вид страхования</label>
+      <select id="rules-type">
+        <option value="">Все виды</option>
+        <option value="kasko">КАСКО</option>
+        <option value="osago">ОСАГО</option>
+        <option value="dms">ДМС</option>
+      </select>
+      <button type="submit" class="primary dialog-submit">Найти</button>
+    </form>
+    <p id="rules-status" role="status" hidden></p>
+    <ol id="rules-results" class="rules-results" hidden></ol>
   </dialog>
 </body>
 </html>
