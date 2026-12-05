@@ -38,6 +38,10 @@ function updateDrive() {
   }
   previousDriveProgress = progress;
   roadScene.style.setProperty("--drive-progress", progress);
+
+  const hail = Math.max(0, Math.min(1, (progress - 0.18) * 5, (1 - progress) * 4));
+  roadScene.style.setProperty("--hail-opacity", hail);
+  roadScene.classList.toggle("is-hailing", hail > 0);
 }
 
 function stopExhaust() {

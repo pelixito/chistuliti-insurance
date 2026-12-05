@@ -1,5 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
-  <rect width="40" height="40" rx="12" fill="#144c39"/>
-  <path d="M20 6.8c3.5 2.4 7.3 3.6 11 4.1v8.4c0 6.7-5.3 11.7-11 14.2C14.3 31 9 26 9 19.3v-8.4c3.7-.5 7.5-1.7 11-4.1Z" fill="none" stroke="#dcf4ac" stroke-width="2"/>
-  <path d="m15.1 19.9 3.3 3.4 6.9-7.5" fill="none" stroke="#dcf4ac" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 256 256">
+  <title>Обломис</title>
+  <rect width="256" height="256" rx="66" fill="#103d30"/>
+  <path fill="#dbfa86" d="M37 34C53 48 72 55 88 58Q128 45 168 58C184 55 203 48 219 34C223 54 218 74 207 88C220 104 229 124 229 143C229 191 186 224 128 224S27 191 27 143C27 124 36 104 49 88C38 74 33 54 37 34Z"/>
+  <g fill="#103d30">
+    <path id="quote" d="M114 90C82 90 55 111 55 143A31 31 0 1 0 94 113Q99 100 114 90Z"/>
+    <use href="#quote" x="84"/>
+    <path d="M113 178h30l-15 25Z"/>
+  </g>
 </svg>
