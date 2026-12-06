@@ -48,6 +48,7 @@ class IncidentLanguageTests(unittest.TestCase):
     def test_damage_without_affirmed_cause_requests_one_clarification(self):
         for facts in (
             "Вмятина.",
+            "На двери вмятина.",
             "Помял дверь.",
             "Помял дверь, мне выплатят?",
             "ДТП не было.",
@@ -64,6 +65,13 @@ class IncidentLanguageTests(unittest.TestCase):
                 self.assertEqual(result["case_state"], {"input": {"facts": facts}, "question": EVENT_QUESTION})
         self.verdict.assert_not_called()
         self.document.assert_not_called()
+
+    def test_short_damage_description_can_be_clarified_without_a_model(self):
+        facts = "На двери вмятина."
+        result = self.send({"facts": facts})
+        self.assertEqual(result["question"], EVENT_QUESTION)
+        self.assertEqual(result["case_state"]["input"]["facts"], facts)
+        self.verdict.assert_not_called()
 
     def test_cause_answer_resumes_original_case_after_a_document_question(self):
         facts = "Вмятина на двери."

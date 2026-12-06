@@ -60,9 +60,10 @@ _AMBIGUOUS_REPORT = re.compile(
     re.IGNORECASE,
 )
 _DAMAGE = r"(?:вмятин\w*|помя(?:л|ла|ли|т[аы]?)\s+дверь)"
+_DAMAGE_LOCATION = r"на\s+(?:двери|машине|крыле|капоте|крыше)"
 _DAMAGE_ONLY = re.compile(
-    rf"(?:на\s+машине\s+)?(?:(?:замети(?:л|ла|ли)|обнаружи(?:л|ла|ли))\s+)?{_DAMAGE}"
-    r"(?:\s+на\s+(?:двери|машине|крыле|капоте))?"
+    rf"(?:{_DAMAGE_LOCATION}\s+)?(?:(?:замети(?:л|ла|ли)|обнаружи(?:л|ла|ли))\s+)?{_DAMAGE}"
+    rf"(?:\s+{_DAMAGE_LOCATION})?"
     r"(?:[,!.]?\s+(?:мне\s+)?(?:выплатят|заплатят|будет\s+ли\s+выплата)\?)?[.!]?", re.IGNORECASE,
 )
 _UNKNOWN_CAUSE = re.compile(
@@ -432,6 +433,8 @@ def analyze_case(payload, policy, get_model, classification=None):
     model = None
     rules_only = is_rules_document(policy)
     if event_id is None:
+        if classification is None and not payload.get("clarifications") and _DAMAGE_ONLY.fullmatch(payload["facts"].strip()):
+            return event_clarification()
         model = get_model()
         model.stage = "определение события"
         try:
