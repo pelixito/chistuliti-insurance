@@ -404,8 +404,24 @@ def analyze(payload, model_factory):
         return model
 
     if "message" in payload:
-        return analyze_turn(payload, policy, get_model)
-    return case_response(payload, policy, get_model)
+        result = analyze_turn(payload, policy, get_model)
+    else:
+        result = case_response(payload, policy, get_model)
+
+    if result["status"] == "insufficient_evidence" and result.get("event_id") and model is not None and model.filtered:
+        return {"status": "error", "verdict": None,
+                "message": "Фильтр GigaChat остановил проверку случая. Попробуйте описать событие другими словами."}
+
+    # Эти сообщения приходят из проверок документа до запуска агента.
+    if result["status"] == "insufficient_evidence" and result.get("event_id"):
+        message = result.get("message")
+        if message == "В договоре есть ссылка на правила. Уточните их название, страховщика и редакцию по документам договора.":
+            return {**result, "message": "В полисе есть ссылка на правила, но редакцию определить не удалось. "
+                                         "Можете загрузить страницу полиса или приложения, где она указана?"}
+        if message == "В этом PDF не найдены условия для описанного события.":
+            return {**result, "message": "В загруженном PDF не нашлись условия для этого случая. "
+                                         "Можете загрузить полный PDF полиса с перечнем рисков и исключениями?"}
+    return result
 
 
 def analyze_case(payload, policy, get_model, classification=None):
