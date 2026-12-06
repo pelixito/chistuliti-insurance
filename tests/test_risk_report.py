@@ -17,7 +17,8 @@ from test_retrieval import policy_with_pages
 
 
 class ReportModel:
-    def __init__(self, *, approved=True, quote=None, kind="policy"):
+    def __init__(self, *, approved=True, quote=None, kind="policy", severity="medium"):
+        self.severity = severity
         self.approved = approved
         self.quote = quote
         self.kind = kind
@@ -27,7 +28,10 @@ class ReportModel:
         data = json.loads(messages[-1].content)
         self.requests.append(data)
         if "findings" in data:
-            result = {"supported_topics": ["limits"] if self.approved else []}
+            result = {
+                "supported_topics": ["limits"] if self.approved else [],
+                "risk_levels": {"limits": self.severity},
+            }
         else:
             passage = next(p for p in data["passages"] if p["document_kind"] == self.kind
                            and ("франшиза" in p["text"].lower() or "deductible" in p["text"]))
@@ -57,9 +61,17 @@ class RiskReportTests(unittest.TestCase):
         self.assertEqual(len(report["topics"]), 5)
         self.assertIsNone(topic["clarification"])
         self.assertIn("за владельцем", topic["finding"]["consequence"])
+        self.assertEqual(topic["finding"]["severity"], "medium")
         self.assertEqual(topic["finding"]["citations"][0]["source"]["page"], 1)
         self.assertEqual(topic["finding"]["citations"][0]["source"]["clause_number"], "2.1")
         self.assertTrue(all(t["clarification"] for t in report["topics"] if t["id"] != "limits"))
+
+    def test_invalid_risk_level_does_not_remove_a_cited_finding(self):
+        policy = policy_with_pages("2.1. Безусловная франшиза 15 000 руб.")
+        with patch("policy_analysis.risk_report.read_uploaded_policy", return_value=policy):
+            report = build_risk_report({"filename": "kasko.pdf", "pdf_base64": "pdf"},
+                                       lambda: ReportModel(severity="critical"))
+        self.assertIsNone(self.finding(report)["finding"]["severity"])
 
     def test_invented_quote_and_unsupported_consequence_stay_unconfirmed(self):
         policy = policy_with_pages("2.1. Безусловная франшиза 15 000 руб.")
@@ -85,6 +97,16 @@ class RiskReportTests(unittest.TestCase):
             with self.assertRaises(RequestError) as error:
                 build_risk_report(self.payload, lambda: self.fail("Модель вызвана без полиса"))
         self.assertEqual(error.exception.status, 400)
+
+    def test_other_policy_headings_are_rejected_before_model_call(self):
+        for title in ("ПОЛИС ДМС", "Полис ОСАГО № 123", "Договор добровольного медицинского страхования"):
+            with self.subTest(title=title):
+                policy = policy_with_pages(f"{title}\n2.1. Франшиза.")
+                with patch("policy_analysis.risk_report.read_uploaded_policy", return_value=policy):
+                    with self.assertRaises(RequestError) as error:
+                        build_risk_report(self.payload, lambda: self.fail("Вызвана модель для другого вида"))
+                self.assertEqual(error.exception.status, 400)
+                self.assertIn("КАСКО", str(error.exception))
 
     def test_missing_matching_rules_keep_policy_evidence(self):
         policy = policy_with_pages(

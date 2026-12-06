@@ -432,6 +432,7 @@ function renderChat() {
   analysisActions.hidden = !canSend;
   localChatEntry.hidden = connectedMode;
   attachRules.disabled = busy || uploading;
+  riskReportButton.hidden = ["ОСАГО", "ДМС"].includes(chat?.category);
   riskReportButton.disabled = uploading;
   attachRules.textContent = chat?.activeRulesId ? "Заменить PDF правил" : "Приложить PDF правил";
   retryAnalysis.hidden = !chat?.retryAnalysis || chat.needsRules;
@@ -488,7 +489,14 @@ function renderRiskReport(chat, report) {
       restriction.append(create("strong", "Подтверждённое ограничение. "), finding.restriction);
       const consequence = create("p");
       consequence.append(create("strong", "Практическое последствие. "), finding.consequence);
-      section.append(restriction, consequence, citationList(chat, finding.citations));
+      section.append(restriction, consequence);
+      const level = { high: "высокий", medium: "средний", low: "низкий" }[finding.severity];
+      if (level) {
+        const severity = create("p");
+        severity.append(create("strong", "Уровень последствий. "), level);
+        section.append(severity);
+      }
+      section.append(citationList(chat, finding.citations));
     } else {
       section.append(create("p", "Подтверждённое ограничение не найдено в проверенных фрагментах."));
     }

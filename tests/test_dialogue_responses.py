@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import httpx
 
-from policy_analysis.analysis import analyze
+from policy_analysis.analysis import EVENT_QUESTION, analyze
 from policy_analysis.conditions import LOSS_QUESTION
 from test_retrieval import policy_with_pages
 
@@ -156,6 +156,22 @@ class DialogueResponseTests(unittest.TestCase):
         self.assertIn("полный PDF полиса", result["message"])
         self.assertIsNone(result["case_state"]["question"])
         self.assertEqual(model.calls, [])
+
+
+    def test_filter_during_event_or_turn_classification_is_a_service_error(self):
+        policy = policy_with_pages("2.1. Ущерб при столкновении входит в покрытие.")
+        for payload in (
+            {"facts": "Колесо оторвалось в движении, страховая заплатит?"},
+            {"facts": "На двери вмятина.", "pending_question": EVENT_QUESTION,
+             "message": "Узнал, что задел столб."},
+        ):
+            with self.subTest(payload=payload), patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+                filtered = SimpleNamespace(content="", response_metadata={"finish_reason": "blacklist"})
+                model = SimpleNamespace(invoke=lambda messages: filtered)
+                result = analyze(payload, lambda: model)
+                self.assertEqual(result["status"], "error")
+                self.assertIn("Фильтр GigaChat", result["message"])
+                self.assertIsNone(result["verdict"])
 
     def test_claim_model_filter_is_a_service_problem_without_a_clarification(self):
         policy = policy_with_pages("2.1. Покрывается ущерб от града.")

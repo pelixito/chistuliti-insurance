@@ -53,6 +53,9 @@ _COLLISION_REPORT = re.compile(
     r"|в\s+(?:меня|мою\s+машину)(?:\s+[а-яё-]+){0,4}\s+въеха\w*"
     r"|прит[её]рли\s+на\s+парковке|заде(?:л|ла|ли)\s+столб)\b", re.IGNORECASE,
 )
+_COLLISION_CAUSE = re.compile(
+    rf"(?:на\s+парковке\s+)?{_COLLISION_REPORT.pattern}(?:\s+на\s+парковке)?", re.IGNORECASE,
+)
 _HAIL_REPORT = re.compile(r"\bвмятин\w*[^.!?]{0,40}\b(?:после|от)\s+града\b", re.IGNORECASE)
 _HAIL_CAUSE = re.compile(r"(?:после|от)\s+града[.!]?", re.IGNORECASE)
 _AMBIGUOUS_REPORT = re.compile(
@@ -159,6 +162,9 @@ def model_problem(model):
     if model.failure_http == 401:
         raise RequestError(503, "GigaChat отклонил авторизацию. Проверьте GIGACHAT_CREDENTIALS в .env и перезапустите сервер.")
     if model.filtered:
+        if model.stage in ("определение события", "смысл реплики", "вердикт или проверка фактов"):
+            return {"status": "error", "verdict": None,
+                    "message": "Фильтр GigaChat остановил проверку случая. Попробуйте описать событие другими словами."}
         return {"status": "insufficient_evidence", "verdict": None,
                 "message": "Фильтр GigaChat остановил ответ. Для справки можно открыть поиск по публичным правилам."}
     if model.retryable:
@@ -371,7 +377,7 @@ def analyze_turn(payload, policy, get_model):
                                  check_rules=not is_rules_document(policy), context=context)
     if pending == EVENT_QUESTION and kind in ("ambiguous", "new_case"):
         # Короткий ответ о столкновении или граде продолжает ожидаемое уточнение.
-        if _COLLISION_REPORT.fullmatch(message.rstrip(".!")) or _HAIL_CAUSE.fullmatch(message):
+        if _COLLISION_CAUSE.fullmatch(message.rstrip(".!")) or _HAIL_CAUSE.fullmatch(message):
             kind = "answer"
         elif kind == "ambiguous":
             if _DOCUMENT_CUE.search(message) or reported_event(message, cause_answer=True) is None:
@@ -408,10 +414,6 @@ def analyze(payload, model_factory):
         result = analyze_turn(payload, policy, get_model)
     else:
         result = case_response(payload, policy, get_model)
-
-    if result["status"] == "insufficient_evidence" and result.get("event_id") and model is not None and model.filtered:
-        return {"status": "error", "verdict": None,
-                "message": "Фильтр GigaChat остановил проверку случая. Попробуйте описать событие другими словами."}
 
     # Эти сообщения приходят из проверок документа до запуска агента.
     if result["status"] == "insufficient_evidence" and result.get("event_id"):
@@ -452,7 +454,7 @@ def analyze_case(payload, policy, get_model, classification=None):
         if event_followup or (not document_cue and ("?" not in latest or _PAYOUT_ASK.search(latest))):
             if _DAMAGE_ONLY.fullmatch(latest.strip()) or (event_id == "accident" and collision_unconfirmed(latest)):
                 event_id = "unclear"
-            elif event_id in ("unclear", "unsupported", "document_question"):
+            else:
                 event_id = reported_event(latest, cause_answer=event_followup) or event_id
         if event_id == "document_question" and (event_followup or (
             rules_only and not document_cue and _PAYOUT_ASK.search(payload["facts"])

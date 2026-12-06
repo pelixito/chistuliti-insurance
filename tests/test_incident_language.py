@@ -119,6 +119,30 @@ class IncidentLanguageTests(unittest.TestCase):
         self.assertEqual(result["event_id"], "accident")
         self.assertEqual(result["case_state"]["input"]["facts"], facts)
 
+    def test_clear_cause_corrects_an_incompatible_model_class(self):
+        for facts, model_class, expected in (
+            ("Вмятины после града.", "accident", "hail"),
+            ("Притёрли на парковке.", "hail", "accident"),
+        ):
+            with self.subTest(facts=facts):
+                result = self.send({"facts": facts}, {"event_id": model_class})
+                self.assertEqual(result["event_id"], expected)
+
+    def test_parking_cause_stays_in_current_case_unless_a_new_case_is_explicit(self):
+        facts = "Вмятина на двери."
+        saved = {"facts": facts, "pending_question": EVENT_QUESTION}
+        result = self.send(
+            {**saved, "message": "На парковке задел столб."},
+            {"kind": "new_case", "event_id": "accident"}, {"event_id": "accident"},
+        )
+        self.assertEqual(result["case_state"]["input"]["facts"], facts)
+
+        new_facts = "Новый случай: на парковке задел столб."
+        result = self.send(
+            {**saved, "message": new_facts}, {"kind": "new_case", "event_id": "accident"},
+        )
+        self.assertEqual(result["case_state"]["input"]["facts"], new_facts)
+
     def test_short_hail_answer_supplies_cause(self):
         facts = "Вмятины на капоте."
         message = "После града."
