@@ -28,6 +28,7 @@
   "kasko-alfastrah-2025-05-29": {
     "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/b742cbcae7d56988a13455db613009666efc83ce/kasko/alfastrakhovanie-vehicle-rules-2025-05-29.pdf",
     "insurer": "АльфаСтрахование",
+    "insurer_aliases": ["Альфа Страхование"],
     "insurance_type": "kasko",
     "kind": "rules",
     "edition": "2025-05-29",

@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from policy_analysis.agent.verdict_agent import clarification_question, run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
-from policy_analysis.document_questions import answer_document_question, related_document_citations
+from policy_analysis.document_questions import answer_document_question, refers_to_rules, related_document_citations
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
 from policy_analysis.registry import find_registered_rules, is_rules_document, matches_policy_rules, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
@@ -295,7 +295,7 @@ def document_response(policy, payload, question, model, search_query, *, check_r
     model.stage = "ответ по договору"
     try:
         answer = answer_document_question(policy, question, model, search_query=search_query, incident_context=context)
-        if answer["status"] == "insufficient_evidence" and check_rules:
+        if check_rules and (answer["status"] == "insufficient_evidence" or refers_to_rules(answer)):
             rules, origin, required = linked_rules(policy, payload)
             if required is not None:
                 return required

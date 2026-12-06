@@ -56,6 +56,12 @@ _TOPIC_HINTS = (
         ),
     ),
 )
+_RULES_REFERRAL = re.compile(
+    r"^(?:(?:полный\s+)?перечень|срок|порядок|условия|размер)\b[^.!?;]{0,135}?"
+    r"\b(?:указан\w*|приведен\w*|установлен\w*|определя\w*|определ[её]н\w*|содерж\w*)"
+    r"\s+(?:только\s+)?(?:в|согласно)\s+(?:соответствующ\w*\s+)?правилах?\b[^.!?;]{0,50}[.]?$",
+    re.IGNORECASE,
+)
 _NOT_FOUND = "В загруженном договоре не удалось найти подтверждённый ответ на этот вопрос."
 _INSTRUCTIONS = """Ответь на вопрос пользователя по приведённым фрагментам договора.
 Если поле incident_context заполнено, используй его только для понимания последнего question. Отвечай на question.
@@ -242,6 +248,13 @@ def _citations(fragments, references):
             },
         })
     return citations
+
+
+def refers_to_rules(answer):
+    """Распознать ответ, целиком состоящий из отсылки к правилам."""
+    message = answer.get("message")
+    return (answer["status"] == "answered" and isinstance(message, str)
+            and bool(_RULES_REFERRAL.fullmatch(message)) and not any(_measurements(message)))
 
 
 def related_document_citations(policy, question, search_query=""):
