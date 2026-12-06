@@ -8,8 +8,8 @@
   <title>Мои полисы · Обломис</title>
   <link rel="icon" href="assets/brand.svg?v=3" type="image/svg+xml">
   <script src="theme.js"></script>
-  <link rel="stylesheet" href="styles.css">
-  <script src="app.js?v=12" defer></script>
+  <link rel="stylesheet" href="styles.css?v=2">
+  <script src="app.js?v=13" defer></script>
   <script src="rules.js" defer></script>
 </head>
 <body>
@@ -108,6 +108,7 @@
       <footer class="chat-footer">
         <div class="content-width">
           <div class="analysis-actions" id="analysis-actions" hidden>
+            <button type="button" id="run-risk-report" aria-haspopup="dialog">Отчёт о рисках</button>
             <button type="button" id="attach-policy-rules">Приложить PDF правил</button>
             <button type="button" id="retry-analysis" hidden>Повторить проверку</button>
             <button type="button" id="new-analysis" hidden>Начать новый случай</button>
@@ -177,6 +178,15 @@
       <p class="settings-hint" id="theme-hint">Тема применяется ко всем страницам сайта и сохраняется в этом браузере.</p>
       <button class="primary dialog-submit" type="submit">Готово</button>
     </form>
+  </dialog>
+
+  <dialog id="risk-report-dialog" class="risk-report-dialog" aria-labelledby="risk-report-title">
+    <div class="dialog-heading">
+      <h2 id="risk-report-title">Отчёт о рисках КАСКО</h2>
+      <button class="icon-button dialog-close" type="button" aria-label="Закрыть" autofocus><svg><use href="#close"/></svg></button>
+    </div>
+    <p id="risk-report-status" role="status"></p>
+    <div id="risk-report-content"></div>
   </dialog>
 
   <dialog id="document-dialog" class="document-dialog" aria-labelledby="document-title">
