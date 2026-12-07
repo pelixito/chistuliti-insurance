@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from policy_analysis.agent.verdict_agent import clarification_question, run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
-from policy_analysis.document_questions import answer_document_question, related_document_citations
+from policy_analysis.document_questions import answer_document_question, refers_to_rules, related_document_citations
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
 from policy_analysis.registry import find_registered_rules, is_rules_document, matches_policy_rules, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
@@ -50,15 +50,38 @@ _PROCEDURE_ASK = re.compile(
 )
 _COLLISION_REPORT = re.compile(
     r"\b(?:попа(?:л|ла|ли)\s+в\s+(?:дтп|аварию)|произошло\s+дтп"
-    r"|в\s+(?:меня|мою\s+машину)(?:\s+[а-яё-]+){0,4}\s+въеха\w*)\b", re.IGNORECASE,
+    r"|в\s+(?:меня|мою\s+машину)(?:\s+[а-яё-]+){0,4}\s+въеха\w*"
+    r"|прит[её]рли\s+на\s+парковке|заде(?:л|ла|ли)\s+столб)\b", re.IGNORECASE,
 )
-_AMBIGUOUS_COLLISION = re.compile(r"\b(?:не|нет|если|возможно|может|кажется|или|либо|угон\w*|град\w*)\b", re.IGNORECASE)
+_COLLISION_CAUSE = re.compile(
+    rf"(?:на\s+парковке\s+)?{_COLLISION_REPORT.pattern}(?:\s+на\s+парковке)?", re.IGNORECASE,
+)
+_HAIL_REPORT = re.compile(r"\bвмятин\w*[^.!?]{0,40}\b(?:после|от)\s+града\b", re.IGNORECASE)
+_HAIL_CAUSE = re.compile(r"(?:после|от)\s+града[.!]?", re.IGNORECASE)
+_AMBIGUOUS_REPORT = re.compile(
+    r"\b(?:не|нет|без|если|возможно|может|кажется|похоже|якобы|но|хотя|или|либо|угон\w*|угнал\w*)\b",
+    re.IGNORECASE,
+)
+_DAMAGE = r"(?:вмятин\w*|помя(?:л|ла|ли|т[аы]?)\s+дверь)"
+_DAMAGE_LOCATION = r"на\s+(?:двери|машине|крыле|капоте|крыше)"
+_DAMAGE_ONLY = re.compile(
+    rf"(?:{_DAMAGE_LOCATION}\s+)?(?:(?:замети(?:л|ла|ли)|обнаружи(?:л|ла|ли))\s+)?{_DAMAGE}"
+    rf"(?:\s+{_DAMAGE_LOCATION})?"
+    r"(?:[,!.]?\s+(?:мне\s+)?(?:выплатят|заплатят|будет\s+ли\s+выплата)\?)?[.!]?", re.IGNORECASE,
+)
+_UNKNOWN_CAUSE = re.compile(
+    r"\b(?:причина\s+неизвестна|не\s+знаю,?\s+(?:откуда|почему|как\s+это\s+случилось))\b", re.IGNORECASE,
+)
+_UNCONFIRMED_COLLISION = re.compile(
+    r"\b(?:дтп\s+не\s+было|без\s+дтп|(?:не|возможно|может|кажется),?\s+(?:я\s+)?"
+    r"(?:заде(?:л|ла|ли)\s+столб|попа(?:л|ла|ли)\s+в\s+(?:дтп|аварию)))\b", re.IGNORECASE,
+)
 REQUEST_INSTRUCTIONS = """Определи, пользователь спрашивает о тексте договора или хочет проверить конкретный страховой случай.
 Допустимые значения event_id: document_question, hail (повреждение градом), accident (дорожное столкновение, ДТП), theft (угон или кража автомобиля), unclear, unsupported.
 Выбери document_question для вопроса об условиях договора, действиях сторон, сроках, документах и обязанностях. Приоритет у того, о чём спрашивает пользователь, даже если он описал конкретное происшествие. «Упало дерево, в какой срок подать письменное заявление?» — document_question. «Упало дерево, мне заплатят?» — unsupported. «Входит ли град в перечень рисков по этим правилам?» — document_question. «Мою машину побило градом, будет ли выплата?» — hail. Разговорные фразы «что будет, если» и «а если» сами по себе не меняют тип запроса.
 Различай само страховое событие и действия после него. «Угнанную машину нашли, но не вернули. Мне ждать или уже сообщить страховой?» — document_question. Вопрос о последствиях, если страховщик задержит деньги, означает document_question. Для поиска подойдут термины «просрочка страховой выплаты и неустойка».
 Классифицируй как hail, accident, theft или unsupported запрос о том, положена ли выплата по описанному страховому событию. Например, «Мне выплатят, если вчера угнали машину?» — theft.
-Учитывай смысл, опечатки и отрицания. Не считай само упоминание слова подтверждением события.
+Учитывай смысл, опечатки и отрицания. «Вмятина» и «помял дверь» описывают повреждение без причины: unclear. «Притёрли на парковке» и «задел столб» — accident. «Вмятины после града» — hail. «ДТП не было, просто заметил вмятину» и «вмятина, возможно, задел столб» — unclear. Если пользователь отрицает одну причину, но прямо называет другую, используй подтверждённую причину. «Покрывает ли полис ситуацию, когда притёрли на парковке?» — document_question. «Меня притёрли на парковке. Мне выплатят?» — accident.
 Если причина неизвестна, реплика непонятна, в ней нет события или описано несколько возможных событий, выбери unclear. «Машина Павда ПТ, че делать?» и «А если машина?» — unclear.
 «Попала в аварию», «было ДТП» и «в меня на перекрёстке въехала машина» описывают дорожное столкновение: accident. Если речь о пожаре, естественном износе или краже только вещей из автомобиля, выбери unsupported. Кража вещи из салона и эвакуация не означают угон самой машины. Если пользователь пока не знает, эвакуировали машину или угнали, выбери unclear.
 Если человек отвечает на уточнение о произошедшем событии, продолжай классифицировать событие. Используй ответ и исходную реплику вместе. Сам уточняющий вопрос фактом не является.
@@ -73,7 +96,7 @@ TURN_INSTRUCTIONS = """Определи роль последней реплик
 document_question, если пользователь спрашивает об условии, документе, сроке или обязанности в договоре;
 new_case, если он начал проверять другое происшествие; ambiguous, если по контексту это неясно.
 Вопрос об условиях может прервать уточнения. «Какие документы нужно принести?» — document_question, даже если бот ждал дату.
-Если ожидается ответ о причине, «Выяснилось, что на парковке в меня въехали» продолжает случай. Не считай это новым случаем.
+Если ожидается ответ о причине, реплики «Выяснилось, что на парковке в меня въехали», «Задел столб», «После града» и «Не знаю» продолжают случай: answer. Указание другой причины того же повреждения остаётся ответом на уточнение. Для new_case нужно отдельное происшествие.
 Для document_question заполни search_query: краткий поиск по последнему вопросу, разрешив местоимения по контексту.
 Для new_case укажи event_id: accident, theft, hail, unsupported или unclear.
 Верни одним JSON-объектом поля kind, search_query и event_id. Неприменимые поля заполни null.
@@ -139,6 +162,9 @@ def model_problem(model):
     if model.failure_http == 401:
         raise RequestError(503, "GigaChat отклонил авторизацию. Проверьте GIGACHAT_CREDENTIALS в .env и перезапустите сервер.")
     if model.filtered:
+        if model.stage in ("определение события", "смысл реплики", "вердикт или проверка фактов"):
+            return {"status": "error", "verdict": None,
+                    "message": "Фильтр GigaChat остановил проверку случая. Попробуйте описать событие другими словами."}
         return {"status": "insufficient_evidence", "verdict": None,
                 "message": "Фильтр GigaChat остановил ответ. Для справки можно открыть поиск по публичным правилам."}
     if model.retryable:
@@ -181,6 +207,31 @@ def classify_request(facts, model):
     if event_id not in (*SUPPORTED_EVENTS, "unclear", "unsupported", "document_question"):
         raise ValueError("Неизвестный тип события")
     return event_id, search_text(result.get("search_query"))
+
+
+def reported_event(text, *, cause_answer=False):
+    """Распознать несколько однозначных описаний причины повреждения."""
+    if _AMBIGUOUS_REPORT.search(text):
+        return None
+    hail = _HAIL_REPORT.search(text) or (cause_answer and _HAIL_CAUSE.fullmatch(text.strip()))
+    collision = _COLLISION_REPORT.search(text)
+    if hail and not collision:
+        return "hail"
+    if collision and not re.search(r"\bград\w*\b", text, re.IGNORECASE):
+        return "accident"
+    return None
+
+
+def collision_unconfirmed(text):
+    return bool(_UNCONFIRMED_COLLISION.fullmatch(text.strip().rstrip(".!")) or (
+        re.search(rf"\b{_DAMAGE}\b", text, re.IGNORECASE)
+        and (_UNKNOWN_CAUSE.search(text) or _UNCONFIRMED_COLLISION.search(text))
+        and not re.search(r"\b(?:град\w*|угнал\w*|угон\w*|пожар\w*|дерев\w*)\b", text, re.IGNORECASE)
+    ))
+
+
+def event_clarification():
+    return {"status": "insufficient_evidence", "verdict": None, "message": None, "question": EVENT_QUESTION}
 
 
 def search_text(value):
@@ -244,7 +295,7 @@ def document_response(policy, payload, question, model, search_query, *, check_r
     model.stage = "ответ по договору"
     try:
         answer = answer_document_question(policy, question, model, search_query=search_query, incident_context=context)
-        if answer["status"] == "insufficient_evidence" and check_rules:
+        if check_rules and (answer["status"] == "insufficient_evidence" or refers_to_rules(answer)):
             rules, origin, required = linked_rules(policy, payload)
             if required is not None:
                 return required
@@ -267,7 +318,10 @@ def document_response(policy, payload, question, model, search_query, *, check_r
 
 
 def case_response(payload, policy, get_model, classification=None):
-    result = analyze_case(payload, policy, get_model, classification)
+    return with_case_state(analyze_case(payload, policy, get_model, classification), payload)
+
+
+def with_case_state(result, payload):
     if result["status"] == "error":
         return result
     state = None
@@ -321,6 +375,14 @@ def analyze_turn(payload, policy, get_model):
     if kind == "document_question":
         return document_response(policy, payload, message, get_model(), search_text(query),
                                  check_rules=not is_rules_document(policy), context=context)
+    if pending == EVENT_QUESTION and kind in ("ambiguous", "new_case"):
+        # Короткий ответ о столкновении или граде продолжает ожидаемое уточнение.
+        if _COLLISION_CAUSE.fullmatch(message.rstrip(".!")) or _HAIL_CAUSE.fullmatch(message):
+            kind = "answer"
+        elif kind == "ambiguous":
+            if _DOCUMENT_CUE.search(message) or reported_event(message, cause_answer=True) is None:
+                return with_case_state(event_clarification(), payload)
+            kind = "answer"
     if kind == "new_case":
         new_payload = {key: value for key, value in payload.items() if key == "rules_document"}
         new_payload["facts"] = message
@@ -349,8 +411,20 @@ def analyze(payload, model_factory):
         return model
 
     if "message" in payload:
-        return analyze_turn(payload, policy, get_model)
-    return case_response(payload, policy, get_model)
+        result = analyze_turn(payload, policy, get_model)
+    else:
+        result = case_response(payload, policy, get_model)
+
+    # Эти сообщения приходят из проверок документа до запуска агента.
+    if result["status"] == "insufficient_evidence" and result.get("event_id"):
+        message = result.get("message")
+        if message == "В договоре есть ссылка на правила. Уточните их название, страховщика и редакцию по документам договора.":
+            return {**result, "message": "В полисе есть ссылка на правила, но редакцию определить не удалось. "
+                                         "Можете загрузить страницу полиса или приложения, где она указана?"}
+        if message == "В этом PDF не найдены условия для описанного события.":
+            return {**result, "message": "В загруженном PDF не нашлись условия для этого случая. "
+                                         "Можете загрузить полный PDF полиса с перечнем рисков и исключениями?"}
+    return result
 
 
 def analyze_case(payload, policy, get_model, classification=None):
@@ -361,6 +435,8 @@ def analyze_case(payload, policy, get_model, classification=None):
     model = None
     rules_only = is_rules_document(policy)
     if event_id is None:
+        if classification is None and not payload.get("clarifications") and _DAMAGE_ONLY.fullmatch(payload["facts"].strip()):
+            return event_clarification()
         model = get_model()
         model.stage = "определение события"
         try:
@@ -375,9 +451,11 @@ def analyze_case(payload, policy, get_model, classification=None):
         if not event_followup and asks_about_procedure(payload["facts"]):
             event_id = "document_question"
         latest = turns[-1]["answer"] if event_followup else payload["facts"]
-        if (event_id in ("unclear", "unsupported", "document_question") and not document_cue
-                and _COLLISION_REPORT.search(latest) and not _AMBIGUOUS_COLLISION.search(latest)):
-            event_id = "accident"
+        if event_followup or (not document_cue and ("?" not in latest or _PAYOUT_ASK.search(latest))):
+            if _DAMAGE_ONLY.fullmatch(latest.strip()) or (event_id == "accident" and collision_unconfirmed(latest)):
+                event_id = "unclear"
+            else:
+                event_id = reported_event(latest, cause_answer=event_followup) or event_id
         if event_id == "document_question" and (event_followup or (
             rules_only and not document_cue and _PAYOUT_ASK.search(payload["facts"])
         )):
@@ -391,7 +469,7 @@ def analyze_case(payload, policy, get_model, classification=None):
             if event_id == "document_question" or answer["status"] == "answered":
                 return answer
         if event_id == "unclear":
-            return {"status": "insufficient_evidence", "verdict": None, "message": None, "question": EVENT_QUESTION}
+            return event_clarification()
         if event_id == "unsupported":
             return {"status": "insufficient_evidence", "verdict": None,
                     "message": "Для этого вида события проверка пока недоступна."}

@@ -19,6 +19,7 @@ class RegisteredDocument(BaseModel):
     source: NonBlankText
     source_url: HttpUrl | None = None
     insurer: NonBlankText
+    insurer_aliases: tuple[NonBlankText, ...] = ()
     insurance_type: Literal["kasko", "osago", "dms"]
     kind: Literal["policy", "rules"]
     edition: NonBlankText
@@ -30,18 +31,28 @@ class RegisteredDocument(BaseModel):
 
 _REGISTRY = TypeAdapter(dict[NonBlankText, RegisteredDocument])
 PUBLIC_RULES_REGISTRY = PROJECT_ROOT / "examples" / "public-rules" / "registry.json"
-_DATE_EDITION = r"(?:\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})"
-_EDITION = re.compile(rf"\bредакци[яию]\s+(?:(?:от|№)\s*)?({_DATE_EDITION}|\d+(?:\.\d+)*)\b", re.IGNORECASE)
+_MONTHS = dict(zip(
+    "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split(),
+    range(1, 13),
+))
+_DATE_EDITION = rf"(?:\d{{4}}-\d{{2}}-\d{{2}}|\d{{2}}\.\d{{2}}\.\d{{4}}|\d{{1,2}}\s+(?:{'|'.join(_MONTHS)})\s+\d{{4}})"
+_VERSION = rf"(?:{_DATE_EDITION}|\d+(?:\.\d+)*)"
+_EDITION = re.compile(rf"\bредакци[яию]\s+(?:(?:от|№)\s*)?({_VERSION})\b", re.IGNORECASE)
+_REFERENCE_PREFIX = (
+    r"(?:применяются|в\s+соответствии\s+с|согласно|на\s+основании|на\s+условиях)"
+    r"\s+(?:(?:пункт(?:ом|а)?|пп?\.)\s*\d+(?:\.\d+)*\s+)?"
+)
+_RULES_WORD = r"правил(?:а|ами|ам|ах)?"
 _RULES_REFERENCE = re.compile(
-    r"\b(?:применяются\s+правила|в\s+соответствии\s+с\s+правилами|согласно\s+правилам"
-    r"|на\s+основании\s+правил|правил(?:а|ами|ам)?\s+редакции)\b",
-    re.IGNORECASE,
+    rf"\b(?:{_REFERENCE_PREFIX}[«\"]?\s*{_RULES_WORD}|{_RULES_WORD}\s+редакции)\b", re.IGNORECASE,
 )
 _RULES_TITLE = re.compile(r"(?m)^[ \t]*(?:(?:учебные|общие|типовые)\s+)?правила[^\S\r\n]+(?P<title>[^\r\n]+)", re.IGNORECASE)
 _INSURER = r"\b(?:ООО|СПАО|САО|ПАО|АО|ОАО|ЗАО)\s*[«\"](?P<insurer>[^»\"\r\n]+)[»\"]"
 _NAMED_RULES = re.compile(
-    rf"\bправил(?:а|ам|ами)?\s+(?P<title>[^.?!«»\"]{{1,120}}?)\s+(?:{_INSURER}\s*,?\s*)?"
-    rf"(?P<edition_ref>редакци[яию]\s+(?:(?:от|№)\s*)?(?:{_DATE_EDITION}|\d+(?:\.\d+)*)|от\s+{_DATE_EDITION})\b",
+    rf"\b{_REFERENCE_PREFIX}[«\"]?\s*{_RULES_WORD}\s+[«\"]?(?P<title>[^.?!;:«\"]{{1,120}}?)[»\"]?[\s,]+"
+    rf"(?:{_INSURER}[\s,]+)?"
+    rf"(?:в\s+)?(?:редакци[яию]\s+(?:(?:от|№)\s*)?(?P<version>{_VERSION})"
+    rf"|от\s+(?P<date>{_DATE_EDITION}))\b",
     re.IGNORECASE,
 )
 # Учебные документы не указывают страховщика. Известную пару связываем по содержимому обоих PDF.
@@ -89,30 +100,36 @@ def _edition_id(value: str) -> str:
     if re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", value):
         day, month, year = value.split(".")
         return f"{year}-{month}-{day}"
+    if re.fullmatch(r"\d{1,2}\s+[а-я]+\s+\d{4}", value, re.IGNORECASE):
+        day, month, year = value.casefold().split()
+        if number := _MONTHS.get(month):
+            return f"{year}-{number:02d}-{int(day):02d}"
     return value
 
 
 def _named_references(policy: Policy):
     first_text = next((page.text for page in policy.pages if page.text.strip()), "")
     header_insurers = {_normalized(match["insurer"]) for match in re.finditer(
-        rf"\bстраховщик\s*[:—–-]\s*{_INSURER}", first_text[:1800], re.IGNORECASE
+        rf"\bстраховщик\s*[:—–-]?\s*{_INSURER}", first_text[:1800], re.IGNORECASE
     )}
     references = set()
-    for text in _reference_texts(policy):
+    for page in policy.pages:
+        text = " ".join(page.text.split())
         for match in _NAMED_RULES.finditer(text):
             named_insurer = match["insurer"]
             possible_insurers = {_normalized(named_insurer)} if named_insurer else header_insurers
             if len(possible_insurers) == 1:
-                value = match["edition_ref"].split()[-1].removeprefix("№")
-                references.add((_normalized(match["title"]), next(iter(possible_insurers)), _edition_id(value)))
+                version = match["version"] or match["date"]
+                references.add((_normalized(match["title"]), next(iter(possible_insurers)), _edition_id(version)))
     return references
 
 
 def rule_reference(policy: Policy) -> tuple[bool, str | None]:
     references = _reference_texts(policy)
     editions = {_edition_id(edition) for text in references for edition in _EDITION.findall(text)}
-    editions.update(edition for _, _, edition in _named_references(policy))
-    return bool(references), next(iter(editions)) if len(editions) == 1 else None
+    named_references = _named_references(policy)
+    editions.update(edition for _, _, edition in named_references)
+    return bool(references or named_references), next(iter(editions)) if len(editions) == 1 else None
 
 
 def _normalized(text: str) -> str:
@@ -153,13 +170,16 @@ def _matching_registry_entry(policy: Policy, edition: str, registry_path: Path) 
         entries = load_registry(registry_path)
     except (OSError, ValidationError):
         return None
+    title, insurer, version = reference
     matches = [entry for entry in entries.values()
                if entry.kind == "rules" and entry.title and entry.sha256
-               and (_normalized(entry.title), _normalized(entry.insurer), _edition_id(entry.edition)) == reference]
+               and _normalized(entry.title) == title and _edition_id(entry.edition) == version
+               and insurer in {_normalized(name) for name in (entry.insurer, *entry.insurer_aliases)}]
     return matches[0] if len(matches) == 1 else None
 
 
-def find_registered_rules(policy: Policy, edition: str, registry_path: Path = PUBLIC_RULES_REGISTRY) -> Policy | None:
+def find_registered_rules(policy: Policy, edition: str, registry_path: Path | None = None) -> Policy | None:
+    registry_path = registry_path if registry_path is not None else PUBLIC_RULES_REGISTRY
     entry = _matching_registry_entry(policy, edition, registry_path)
     if entry is None:
         return None

@@ -55,6 +55,19 @@ class DocumentQuestionsTests(unittest.TestCase):
         self.assertEqual(result["status"], "answered")
         self.assertIsNone(result["verdict"])
 
+    def test_filing_deadline_does_not_answer_a_review_deadline_question(self):
+        quote = "3.1. Страхователь подаёт заявление в течение 5 календарных дней."
+        self.policy = policy_with_pages(quote)
+
+        def answer(data):
+            return {"status": "answered", "answer": "Заявление подаётся в течение 5 календарных дней.",
+                    "citations": [{"index": data["passages"][0]["index"], "quote": quote}]}
+
+        question = "В какой срок рассматривается заявление о выплате по риску Повреждение КАСКО?"
+        result = self.send(question, DocumentModel(answer))
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertNotIn("5 календарных", result["message"])
+
     def test_document_question_uses_linked_rules_only_after_the_contract(self):
         policy = policy_with_pages("Применяются правила КАСКО АО «Страховщик А» редакции 1.")
         rules = policy_with_pages("12.1. Уведомить страховщика нужно в течение 2 рабочих дней.")

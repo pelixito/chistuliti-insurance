@@ -28,7 +28,9 @@ FACT_CHECK_INSTRUCTIONS = """Оцени применимость каждого 
 Для каждого индекса из required_clause_indices верни в facts одну запись с тем же целым clause_index.
 confirmed означает, что все условия пункта выполнены, в том числе для исключения.
 refuted означает, что факты исключают применение пункта. unknown означает, что сведений недостаточно.
-Дай краткое объяснение в fact. При unknown задай в question один вопрос о недостающем факте.
+Кратко опиши проверенное обстоятельство в fact. При unknown задай в question один короткий
+вопрос о конкретном факте, который позволит проверить этот пункт. Обращайся к пользователю напрямую.
+Не формулируй итоговый вердикт, сумму выплаты или ссылки на другие пункты.
 Если пользователь ответил, что не может установить факт, укажи question: null.
 Условия в поле deductible для покрытия проверяются программой. Оцени остальные условия пункта.
 В required_facts поле status содержит уже проверенную оценку факта.
@@ -67,6 +69,23 @@ def insufficient(message, question=None):
     if question:
         result["question"] = question
     return result
+
+
+def clause_location(clause):
+    source = clause["source"]
+    if number := source["clause_number"]:
+        return f"в пункте {number}"
+    return f"на странице {source['page']}"
+
+
+def missing_clause_fact(clause, assessment):
+    location = clause_location(clause)
+    quote = clause["quote"]
+    question = assessment["question"]
+    if question is None and not assessment["fact_unavailable"]:
+        question = f"В вашем случае выполнено условие {location}?"
+    message = f"Пока не удалось проверить условие {location}: «{quote}»."
+    return insufficient(message, question)
 
 
 def assess_clauses(event_id, facts, clauses, model, required_facts, *, check_period=True):
@@ -115,45 +134,56 @@ def assess_clauses(event_id, facts, clauses, model, required_facts, *, check_per
         status = aliases.get(status, status)
         if status not in ("confirmed", "refuted", "unknown"):
             raise ValueError("Некорректный статус условия")
+        model_question = entry.get("question")
+        question = None
+        if isinstance(model_question, str):
+            first, mark, _ = model_question.partition("?")
+            question = clarification_question(first + mark)
         assessments[index] = {
             "status": status,
-            "fact": fact.strip(),
-            "question": clarification_question(entry.get("question", "Можете уточнить это обстоятельство?")),
+            "question": question,
+            "fact_unavailable": "question" in entry and model_question is None,
         }
     if assessments.keys() != expected:
         raise ValueError("Оценка нужна для каждого условия")
     return assessments
 
 
-def check_coverage(clause, reason, case_facts, *, check_period=True):
+def check_coverage(clause, case_facts, *, check_period=True):
     period = clause.get("period") if check_period else None
     if check_period and clause.get("period_conflict"):
-        return insufficient("Не удалось однозначно определить применимый период действия по загруженным условиям.")
+        return insufficient("В загруженных условиях указаны разные сроки действия. Можете приложить страницу полиса "
+                            "или дополнение, где указан действующий срок?")
     if period:
         event_date = case_facts.get("event_date")
         if event_date is None:
-            return insufficient("Для проверки периода действия нужна дата события.", DATE_QUESTION)
+            return insufficient("Нужно проверить, действовал ли полис в день происшествия.", DATE_QUESTION)
         start, end, inclusive = period["range"]
         if event_date < date.fromisoformat(start) or event_date > date.fromisoformat(end):
             evidence = {**clause, **period["evidence"]}
             return decided("denied", "Дата события вне указанного периода действия полиса.", evidence)
         if event_date == date.fromisoformat(end) and not inclusive:
-            return insufficient("Событие пришлось на дату окончания. Нужно проверить, включена ли она в период действия.")
+            return insufficient("Событие пришлось на дату окончания полиса. Можете приложить пункт, где сказано, "
+                                "включён ли этот день в срок действия?")
 
     deductible = clause.get("deductible")
     amount = clause["deductible_rub"]
     if clause.get("deductible_conflict"):
-        return insufficient("В документе указаны разные размеры франшизы. Уточните применимый размер.")
+        return insufficient("В документах указаны разные размеры франшизы. Можете приложить условие о франшизе, "
+                            "которое действует для этого риска по вашему полису?")
     if amount is not None and amount > 0:
         loss = case_facts.get("loss_rub")
         if loss is None:
-            return insufficient("Для проверки франшизы нужна сумма ущерба.", LOSS_QUESTION)
+            threshold = f"{amount:,}".replace(",", " ")
+            return insufficient(f"Для этого риска указана франшиза {threshold} ₽. Чтобы проверить, превышает ли её ущерб, "
+                                "нужна стоимость ремонта или оценка ущерба.", LOSS_QUESTION)
         if not deductible or deductible["kind"] is None:
-            return insufficient("В загруженных условиях не определён вид франшизы. Нужен пункт о порядке её применения.")
+            return insufficient("В загруженных условиях указана сумма франшизы. Можете приложить пункт, где сказано, "
+                                "как её применяют при выплате?")
         if loss <= amount:
             evidence = {**clause, **deductible["evidence"]}
             return decided("denied", f"Ущерб {loss:,} ₽ не превышает франшизу {amount:,} ₽.".replace(",", " "), evidence)
-    return decided("payout", reason, clause)
+    return decided("payout", f"Этот случай входит в покрытие, указанное {clause_location(clause)}.", clause)
 
 
 def resolve_assessments(clauses, assessments, case_facts, ask_questions, *, check_period=True):
@@ -166,15 +196,15 @@ def resolve_assessments(clauses, assessments, case_facts, ask_questions, *, chec
         status = assessment["status"]
         if clause["kind"] == "exclusion":
             if status == "confirmed":
-                return decided("denied", assessment["fact"], clause)
+                return decided("denied", f"На этот случай распространяется исключение, указанное {clause_location(clause)}.", clause)
             if status == "unknown":
-                unknown_exclusions.append(insufficient(assessment["fact"], assessment["question"]))
+                unknown_exclusions.append(missing_clause_fact(clause, assessment))
         elif clause["source"].get("document_kind") == "rules":
             continue
         elif status == "unknown":
-            missing.append(insufficient(assessment["fact"], assessment["question"]))
+            missing.append(missing_clause_fact(clause, assessment))
         else:
-            result = check_coverage(clause, assessment["fact"], case_facts, check_period=check_period)
+            result = check_coverage(clause, case_facts, check_period=check_period)
             verdict = result["verdict"]
             if verdict and verdict["outcome"] == "denied":
                 denials.append(result)
@@ -192,7 +222,8 @@ def resolve_assessments(clauses, assessments, case_facts, ask_questions, *, chec
         return result
     if denials:
         return denials[0]
-    return insufficient("В загруженных условиях не подтверждено применимое покрытие.")
+    return insufficient("В загруженных условиях не удалось подтвердить покрытие этого случая. "
+                        "Можете приложить страницу полиса с перечнем рисков и условиями покрытия?")
 
 
 def build_agent(model, *, check_period=True):
@@ -203,10 +234,10 @@ def build_agent(model, *, check_period=True):
             return {"assessments": assessments}
         except (ValueError, KeyError, TypeError, AttributeError):
             return {"result": {"status": "error", "verdict": None,
-                               "message": "Ответ проверки условий содержит некорректные данные."}}
+                               "message": "Сервис проверки условий вернул ответ, который не удалось прочитать. Повторите проверку позже."}}
         except Exception:
             return {"result": {"status": "error", "verdict": None,
-                               "message": "Ошибка запроса проверки условий к модели."}}
+                               "message": "Не удалось получить ответ от сервиса проверки условий. Повторите проверку позже."}}
 
     def resolve(state):
         if "result" in state:
@@ -231,7 +262,8 @@ def run_agent(
     """Проверить применимость пунктов и вынести вердикт по проверенным данным."""
     validate_agent_input(event_id, facts, clauses)
     if not any(clause["kind"] in ("coverage", "exclusion") for clause in clauses):
-        return insufficient("Для проверки события нужны условия о покрытии или исключениях.")
+        return insufficient("Для проверки события нужны условия о покрытии или исключениях. "
+                            "Можете приложить полный PDF полиса с этими условиями?")
     if required_facts is not None:
         if not isinstance(required_facts, list) or not required_facts:
             raise ValueError("Нужен полный непустой список существенных фактов")
@@ -244,7 +276,10 @@ def run_agent(
             raise ValueError("Существенные факты должны быть уникальны")
         missing = [item["fact"] for item in required_facts if item["status"] == "unknown"]
         if missing:
-            return insufficient("Неизвестны необходимые факты: " + ". ".join(missing))
+            return insufficient(
+                f"Для проверки сначала нужно уточнить следующее обстоятельство: {missing[0]}",
+                "Что известно об этом обстоятельстве?" if ask_questions else None,
+            )
     state = {"event_id": event_id, "facts": facts, "clauses": clauses, "required_facts": required_facts,
              "ask_questions": ask_questions}
     if case_facts is not None:

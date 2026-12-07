@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from policy_analysis.agent.gigachat import create_model
 from policy_analysis.analysis import MAX_PDF_BYTES, MODEL_TIMEOUT, RequestError, analyze
 from policy_analysis.paths import GIGACHAT_CA_PATH, PROJECT_ROOT
+from policy_analysis.risk_report import build_risk_report
 from policy_analysis.rule_index import semantic_search
 
 
@@ -78,7 +79,7 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX):
             self.wfile.write(data)
 
         def do_POST(self):
-            if self.path not in ("/api/analyze", "/api/search-rules"):
+            if self.path not in ("/api/analyze", "/api/search-rules", "/api/risk-report"):
                 self.send_error(404)
                 return
             searching = self.path == "/api/search-rules"
@@ -86,6 +87,9 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX):
                 if searching:
                     payload = self.read_request(max_bytes=8 * 1024)
                     result = {"matches": search_rules(payload, rules_index)}
+                    status = 200
+                elif self.path == "/api/risk-report":
+                    result = build_risk_report(self.read_request(), model_factory)
                     status = 200
                 else:
                     payload = self.read_request()

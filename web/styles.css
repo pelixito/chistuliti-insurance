@@ -342,6 +342,11 @@ dialog select { appearance: none; padding-right: 35px; background-image: url("da
 .name-folder-field { margin-top: 14px; }
 .storage-notice { margin: 8px 0 0; color: var(--muted); font-size: 13px; text-align: center; }
 .document-dialog { width: min(820px, calc(100% - 30px)); }
+.risk-report-dialog { width: min(660px, calc(100% - 30px)); max-height: calc(100dvh - 30px); }
+.risk-report-topic { padding: 14px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.risk-report-topic h3 { margin: 0 0 8px; font-size: 16px; }
+.risk-report-topic p { margin: 6px 0; }
+#risk-report-content > p { overflow-wrap: anywhere; }
 .document-dialog .dialog-heading { margin-bottom: 10px; }
 #document-preview iframe { width: 100%; height: min(65dvh, 650px); border: 1px solid var(--border); border-radius: 10px; }
 #document-preview a { color: var(--accent-dark); display: inline-block; margin-top: 8px; }

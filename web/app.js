@@ -29,6 +29,10 @@ const composer = byId("composer");
 const question = byId("question");
 const analysisActions = byId("analysis-actions");
 const attachRules = byId("attach-policy-rules");
+const riskReportButton = byId("run-risk-report");
+const riskReportDialog = byId("risk-report-dialog");
+const riskReportStatus = byId("risk-report-status");
+const riskReportContent = byId("risk-report-content");
 const rulesInput = byId("policy-rules-input");
 const rulesFileNotice = byId("rules-file-notice");
 const retryAnalysis = byId("retry-analysis");
@@ -66,6 +70,7 @@ let category = "КАСКО";
 let saveName;
 let pendingFile = null;
 let previewUrl = null;
+let riskReportRequest;
 let dbPromise;
 let workspaceReady;
 
@@ -417,18 +422,7 @@ function renderChat() {
       : message.text;
     const bubble = create("div", text, "bubble");
     if (connectedMode && message.citations?.length) {
-      const list = create("ul", "", "citation-list");
-      for (const { source, quote } of message.citations) {
-        const label = [source.source_file, "стр. " + source.page];
-        if (source.clause_number) label.push("п. " + source.clause_number);
-        const button = create("button", label.join(", "), "citation-source");
-        button.type = "button";
-        button.addEventListener("click", () => openDocument(chat, source));
-        const item = create("li");
-        item.append(button, create("blockquote", quote));
-        list.append(item);
-      }
-      bubble.append(list);
+      bubble.append(citationList(chat, message.citations));
     }
     row.append(bubble);
     messages.append(row);
@@ -438,6 +432,8 @@ function renderChat() {
   analysisActions.hidden = !canSend;
   localChatEntry.hidden = connectedMode;
   attachRules.disabled = busy || uploading;
+  riskReportButton.hidden = ["ОСАГО", "ДМС"].includes(chat?.category);
+  riskReportButton.disabled = uploading;
   attachRules.textContent = chat?.activeRulesId ? "Заменить PDF правил" : "Приложить PDF правил";
   retryAnalysis.hidden = !chat?.retryAnalysis || chat.needsRules;
   retryAnalysis.disabled = busy || uploading;
@@ -460,6 +456,100 @@ function encodePdf(file) {
     reader.readAsDataURL(file);
   });
 }
+
+function citationList(chat, citations) {
+  const list = create("ul", "", "citation-list");
+  for (const { source, quote } of citations) {
+    const label = [source.source_file, "стр. " + source.page];
+    if (source.clause_number) label.push("п. " + source.clause_number);
+    const button = create("button", label.join(", "), "citation-source");
+    button.type = "button";
+    button.addEventListener("click", () => openDocument(chat, source));
+    const item = create("li");
+    item.append(button, create("blockquote", quote));
+    list.append(item);
+  }
+  return list;
+}
+
+function renderRiskReport(chat, report) {
+  const heading = report.document.filename + " · страниц: " + report.document.page_count;
+  riskReportContent.append(create("p", heading));
+  if (report.rules_origin) {
+    const note = report.rules_origin === "registry" ? "Правила подобраны по ссылке из полиса."
+      : "Приложенные правила совпадают со ссылкой из полиса.";
+    riskReportContent.append(create("p", note));
+  }
+  if (report.missing_source) riskReportContent.append(create("p", report.missing_source));
+  for (const { title, finding, clarification } of report.topics) {
+    const section = create("section", "", "risk-report-topic");
+    section.append(create("h3", title));
+    if (finding) {
+      const restriction = create("p");
+      restriction.append(create("strong", "Подтверждённое ограничение. "), finding.restriction);
+      const consequence = create("p");
+      consequence.append(create("strong", "Практическое последствие. "), finding.consequence);
+      section.append(restriction, consequence);
+      const level = { high: "высокий", medium: "средний", low: "низкий" }[finding.severity];
+      if (level) {
+        const severity = create("p");
+        severity.append(create("strong", "Уровень последствий. "), level);
+        section.append(severity);
+      }
+      section.append(citationList(chat, finding.citations));
+    } else {
+      section.append(create("p", "Подтверждённое ограничение не найдено в проверенных фрагментах."));
+    }
+    if (clarification) {
+      const question = create("p");
+      question.append(create("strong", "Что уточнить. "), clarification);
+      section.append(question);
+    }
+    riskReportContent.append(section);
+  }
+}
+
+riskReportButton.addEventListener("click", async () => {
+  const chat = currentChat;
+  if (!connectedMode || !chat?.file || rulesUploads.has(chat.id)) return;
+  riskReportRequest?.abort();
+  const controller = new AbortController();
+  riskReportRequest = controller;
+  riskReportContent.replaceChildren();
+  riskReportStatus.textContent = "Проверяю условия полиса…";
+  riskReportDialog.showModal();
+
+  try {
+    const payload = { filename: chat.fileName, pdf_base64: await encodePdf(chat.file) };
+    const rules = chat.rulesDocuments?.[chat.activeRulesId];
+    if (rules) {
+      payload.rules_document = { filename: rules.name, pdf_base64: await encodePdf(rules.file) };
+    }
+    const response = await fetch("/api/risk-report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]),
+    });
+    const report = await response.json();
+    if (controller.signal.aborted || !riskReportDialog.open) return;
+    if (response.ok && report.status === "completed") {
+      const confirmed = report.topics.filter(topic => topic.finding).length;
+      riskReportStatus.textContent = "Тем с подтверждёнными ограничениями: " + confirmed + " из " + report.topics.length;
+      renderRiskReport(chat, report);
+    } else {
+      riskReportStatus.textContent = report.message || "Не удалось подготовить отчёт. Попробуйте ещё раз.";
+    }
+  } catch {
+    if (!controller.signal.aborted && riskReportDialog.open) {
+      riskReportStatus.textContent = "Не удалось получить отчёт. Проверьте соединение и попробуйте ещё раз.";
+    }
+  }
+});
+
+riskReportDialog.addEventListener("close", () => {
+  if (!riskReportDialog.open) riskReportRequest?.abort();
+});
 
 function assistantReply(result) {
   const rulesNote = result.rules_origin === "registry" ? "\nПравила подобраны по ссылке из договора." : "";
