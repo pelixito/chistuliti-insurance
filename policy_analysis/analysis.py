@@ -19,7 +19,7 @@ from policy_analysis.document_questions import answer_document_question
 from policy_analysis.agent.review import verify_model_answer
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
 from policy_analysis.profile import profile
-from policy_analysis.public_rules import registered_rules, with_rule_links
+from policy_analysis.public_rules import exact_entry, registered_rules, with_rule_links
 from policy_analysis.registry import matches_rule_edition, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
 
@@ -194,9 +194,13 @@ def read_linked_rules(policy, payload):
         raise RequestError(error.status, f"Файл правил. {error}") from error
     if edition is None:
         return None
-    return registered_rules(policy, edition, rules) or (
-        rules if matches_rule_edition(rules, edition, policy) else None
-    )
+    try:
+        entry = exact_entry(policy, edition)
+    except (OSError, ValueError):
+        return None
+    if entry and entry.sha256:
+        return rules if rules.document_id == entry.sha256 else None
+    return rules if matches_rule_edition(rules, edition, policy) else None
 
 
 def analyze(payload, model_factory):

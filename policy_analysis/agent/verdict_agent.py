@@ -22,8 +22,12 @@ refuted означает, что факты исключают применен�
 Дай краткое объяснение в fact. При unknown задай в question один вопрос о недостающем факте.
 Если пользователь ответил, что не может установить факт, укажи question: null.
 Срок и франшизу для покрытия проверяет программа. Оцени остальные условия пункта.
-Для confirmed и refuted обязательно приведи в evidence непрерывную дословную цитату из facts,
-которая подтверждает именно эту оценку. При отсутствии такой цитаты верни unknown.
+Для исключения (kind=exclusion) ответь на вопрос «произошло ли указанное обстоятельство?».
+Если оно произошло, верни confirmed, даже когда пункт запрещает выплату. Решение примет программа.
+Для confirmed и refuted скопируй в evidence дословный фрагмент ТОЛЬКО из user_statements.
+Никогда не копируй в evidence пункт из clauses или вопрос помощника. Если факта нет, верни unknown.
+Например, при user_statements «Ветер повредил дверь.» и пункте «Покрывается ущерб от ветра.»
+правильное evidence — «Ветер повредил дверь.». В fact пиши только краткое объяснение на русском.
 В required_facts поле status содержит уже проверенную оценку факта.
 Ответь одним JSON-объектом вида
 {"facts":[{"clause_index":0,"fact":"Объяснение","status":"confirmed","evidence":"Дословный факт","question":null}]}
@@ -48,6 +52,9 @@ EVENT_QUESTIONS = {
 
 # Модель подсказывает тему, но текст вопроса всегда задаёт программа.
 _TOPICS = (
+    (r"\bстолкновени\w*\s+с\s+другим\s+(?:автомобил|транспортным\s+средств)",
+     "По этому пункту важна причина повреждения на стоянке.",
+     "Известно ли, что машину задел другой автомобиль?"),
     (r"\bобоюдн", "Для проверки этого пункта важно, как распределили вину за ДТП.",
      "Установили ли обоюдную вину участников ДТП?"),
     (r"\b(?:виновни|виновн|неустановленн\w*\s+лиц)", "По этому пункту важно, установлен ли виновник.",
@@ -140,7 +147,9 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
     ]
     by_index = {clause["index"]: clause for clause in candidates}
     indices = list(by_index)
-    data = {"event_id": event_id, "facts": facts, "required_clause_indices": indices, "clauses": candidates}
+    statements = user_statements(facts)
+    data = {"event_id": event_id, "facts": facts, "required_clause_indices": indices,
+            "clauses": candidates, "user_statements": statements}
     if required_facts is not None:
         data["required_facts"] = required_facts
     response = model.invoke([
@@ -154,7 +163,6 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
     expected = set(indices)
     assessments = {}
     aliases = {"подтверждено": "confirmed", "опровергнуто": "refuted", "неизвестно": "unknown"}
-    statements = user_statements(facts)
     for entry in entries:
         index, status, fact = entry["clause_index"], entry["status"], entry["fact"]
         if type(index) is not int or index not in expected or index in assessments:
@@ -167,10 +175,12 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
         evidence = entry.get("evidence")
         if status != "unknown" and (not isinstance(evidence, str) or not evidence.strip() or
                                     len(evidence) > 1000 or evidence.strip() not in statements):
-            status = "unknown"
-        question = None
-        if status == "unknown":
+            status, question = "unknown", None
+            fact = "Не удалось проверить, что вывод основан на вашем описании. Повторите проверку события."
+        elif status == "unknown":
             fact, question = _clarify_clause(event_id, by_index[index], entry.get("question"))
+        else:
+            question = None
         assessments[index] = {
             "status": status,
             "evidence": evidence if status != "unknown" else None,
@@ -181,10 +191,14 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
         raise ValueError("Оценка нужна для каждого условия")
     resolved = {index: item for index, item in assessments.items() if item["status"] != "unknown"}
     if resolved and not verify_model_answer(model, facts, resolved, passages=candidates, scope="verdict"):
-        return {index: {"status": "unknown", "fact": "Не удалось подтвердить вывод по пунктам договора. "
+        # Отбрасываем только отвергнутые выводы. Вопросы по другим пунктам
+        # сформированы программой, а не взяты из непроверенного черновика.
+        for index in resolved:
+            assessments[index] = {
+                "status": "unknown", "question": None,
+                "fact": "Не удалось подтвердить вывод по пунктам договора. "
                         "Проверьте условия покрытия и исключения перед обращением за выплатой.",
-                        "question": None}
-                for index in assessments}
+            }
     return assessments
 
 
