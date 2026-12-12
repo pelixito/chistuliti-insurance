@@ -1,12 +1,13 @@
 """Реестр полисов и редакций правил."""
 
 import re
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter
 
-from .models import ClauseNumber, NonBlankText, Policy
+from .models import ClauseNumber, DocumentId, NonBlankText, Policy
 from .pdf_ingestion import read_policy_pdf
 
 
@@ -19,15 +20,22 @@ class RegisteredDocument(BaseModel):
     insurance_type: Literal["kasko", "osago", "dms"]
     kind: Literal["policy", "rules"]
     edition: NonBlankText
+    sha256: DocumentId | None = None
     rules: tuple[NonBlankText, ...] = ()
     overrides: dict[NonBlankText, tuple[ClauseNumber, ...]] = Field(default_factory=dict)
 
 
 _REGISTRY = TypeAdapter(dict[NonBlankText, RegisteredDocument])
-_EDITION = re.compile(r"\bредакци[яию]\s+(?:№\s*)?(\d+(?:\.\d+)*)\b", re.IGNORECASE)
+_RULE_NAME = (r"правил(?:а|ами|ам)?\s+(?:страхования\s+)?"
+              r"(?:транспортных\s+средств\s+|каско\s+|осаго\s+|дмс\s+)?")
+_EDITION = re.compile(
+    rf"\b(?:редакци[яию]\s*[:№]?\s*(?:от\s+)?|{_RULE_NAME}от\s+)"
+    r"(\d{4}-\d{2}-\d{2}|\d+(?:\.\d+)*)\b(?![.-]\d)", re.IGNORECASE,
+)
 _RULES_REFERENCE = re.compile(
     r"\b(?:применяются\s+правила|в\s+соответствии\s+с\s+правилами|согласно\s+правилам"
-    r"|правил(?:а|ами|ам)?\s+редакции)\b",
+    rf"|{_RULE_NAME}(?:в\s+)?(?:редакци[ия]|от\s+\d+)"
+    r"|частью\s+договора\s+являются\s+правила)\b",
     re.IGNORECASE,
 )
 _RULES_TITLE = re.compile(r"(?m)^[ \t]*(?:(?:учебные|общие|типовые)\s+)?правила\b", re.IGNORECASE)
@@ -45,14 +53,43 @@ def load_document(root: Path, entry: RegisteredDocument) -> Policy:
     return read_policy_pdf(target)
 
 
+def _editions(text: str) -> set[str]:
+    result = set()
+    for value in _EDITION.findall(text):
+        if re.fullmatch(r"\d{1,2}\.\d{1,2}\.\d{4}", value):
+            day, month, year = map(int, value.split("."))
+            try:
+                value = date(year, month, day).isoformat()
+            except ValueError:
+                return set()
+        result.add(value)
+    return result
+
+
 def rule_reference(policy: Policy) -> tuple[bool, str | None]:
-    references = [part.text for part in policy.clause_fragments if _RULES_REFERENCE.search(part.text)]
-    editions = {edition for text in references for edition in _EDITION.findall(text)}
-    return bool(references), next(iter(editions)) if len(editions) == 1 else None
+    editions = set()
+    for part in policy.clause_fragments:
+        reference = _RULES_REFERENCE.search(part.text)
+        if reference:
+            found = _editions(part.text[reference.start():])
+            if not found:
+                return True, None
+            editions.update(found)
+    return bool(editions), next(iter(editions)) if len(editions) == 1 else None
 
 
-def matches_rule_edition(rules: Policy, edition: str) -> bool:
+def matches_rule_edition(rules: Policy, edition: str, policy: Policy | None = None) -> bool:
     if rules.document_id in _PILOT_RULES:
         return _PILOT_RULES[rules.document_id] == edition
     title = rules.pages[0].text[:1000]
-    return bool(_RULES_TITLE.search(title) and set(_EDITION.findall(title)) == {edition})
+    products = set(re.findall(r"\b(?:каско|осаго|дмс)\b", title.casefold()))
+    if policy is not None:
+        heading = policy.pages[0].text[:1000]
+        expected = set(re.findall(r"\b(?:каско|осаго|дмс)\b", heading.casefold())) or {"каско"}
+        if products and not products & expected:
+            return False
+        insurer = r"(?im)^\s*страховщик\s*:\s*([^\n]+)"
+        left, right = re.search(insurer, heading), re.search(insurer, title)
+        if left and right and left[1].strip().casefold() != right[1].strip().casefold():
+            return False
+    return bool(_RULES_TITLE.search(title) and _editions(title) == {edition})

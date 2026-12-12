@@ -1,0 +1,299 @@
+"use strict";
+
+const policyJobs = new WeakMap();
+
+function setupProfile() {
+  const button = create("button", "Карточка полиса");
+  button.type = "button";
+  button.id = "show-policy-profile";
+  button.setAttribute("aria-haspopup", "dialog");
+  button.addEventListener("click", () => displayPolicy(currentChat));
+  analysisActions.prepend(button);
+
+  const dialog = create("dialog");
+  dialog.id = "policy-profile";
+  dialog.setAttribute("aria-labelledby", "profile-title");
+  const heading = create("div", "", "dialog-heading");
+  const title = create("h2", "Карточка полиса");
+  title.id = "profile-title";
+  const close = create("button", "", "icon-button");
+  close.type = "button";
+  close.setAttribute("aria-label", "Закрыть");
+  close.append(icon("close"));
+  close.addEventListener("click", () => dialog.close());
+  heading.append(title, close);
+  const body = create("div");
+  body.id = "profile-body";
+  dialog.append(heading, body);
+  document.body.append(dialog);
+  refreshProfile();
+}
+
+function refreshProfile() {
+  const button = byId("show-policy-profile");
+  if (!button) return;
+  const chat = currentChat;
+  button.hidden = !connectedMode || !chat?.file;
+  if (button.hidden) return;
+  button.disabled = rulesUploads.has(chat.id) || deletingChats.has(chat.id);
+  const job = policyJobs.get(chat);
+  if (job && job.file === chat.file && job.rulesId === chat.activeRulesId) {
+    button.textContent = "Составляем карточку…";
+    return;
+  }
+  const end = policyEndDate(chat.policyProfile);
+  let label = "Карточка полиса";
+  if (end) {
+    const now = new Date();
+    const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const days = (Date.parse(end) - today) / 86400000;
+    if (days < 0) label += " · срок истёк";
+    else if (days <= 30) label += days ? " · осталось " + days + " дн." : " · истекает сегодня";
+  }
+  button.textContent = label;
+}
+
+function profileUploaded(chat) {
+  if (connectedMode && chat.file) void displayPolicy(chat);
+}
+
+async function loadPolicyProfile(chat) {
+  if (!loadedChats.has(chat)) {
+    const saved = deserialize(await api("/api/workspace?chat=" + encodeURIComponent(chat.id)));
+    if (!loadedChats.has(chat)) {
+      Object.assign(chat, saved);
+      savedAttachments.set(chat, { file: chat.file, rules: Object.entries(chat.rulesDocuments ?? {}) });
+      loadedChats.add(chat);
+    }
+  }
+  const file = chat.file;
+  const rulesId = chat.activeRulesId;
+  if (!file) throw new Error("Загрузите PDF в этот чат.");
+  if (chat.policyProfile && chat.policyProfile.rulesId === rulesId) return chat.policyProfile;
+  const pending = policyJobs.get(chat);
+  if (pending && pending.file === file && pending.rulesId === rulesId) return pending.promise;
+  const rules = chat.rulesDocuments?.[rulesId];
+  const job = { file, rulesId };
+  policyJobs.set(chat, job);
+  refreshProfile();
+  job.promise = (async () => {
+    const payload = {
+      mode: "profile", facts: "Карточка полиса",
+      filename: chat.fileName, pdf_base64: await encodePdf(file),
+    };
+    if (rules) payload.rules_document = { filename: rules.name, pdf_base64: await encodePdf(rules.file) };
+    const response = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Workspace-Session": workspaceContext },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(90000),
+    });
+    const data = await response.json();
+    if (!response.ok || data.status !== "ok" || !Array.isArray(data.fields) || !Array.isArray(data.risks)) {
+      throw new Error(data.message || "Не удалось составить карточку по этому документу.");
+    }
+    if (chat.file !== file || chat.activeRulesId !== rulesId || chats.get(chat.id) !== chat ||
+        deletingChats.has(chat.id) || policyJobs.get(chat) !== job) {
+      throw new Error("Документы изменились. Откройте карточку ещё раз.");
+    }
+    chat.policyProfile = { ...data, rulesId };
+    void save("policies", chat);
+    return chat.policyProfile;
+  })();
+  try {
+    return await job.promise;
+  } finally {
+    if (policyJobs.get(chat) === job) policyJobs.delete(chat);
+    refreshProfile();
+  }
+}
+
+function policyValue(chat, field) {
+  if (!field) return create("span", "Нет данных", "policy-muted");
+  const block = create("div", field.value, "policy-value");
+  for (const { quote, source } of field.citations ?? []) {
+    const details = create("details");
+    const label = source.document_kind === "rules" ? "Правила" : "Полис";
+    const page = label + " · стр. " + source.page + (source.clause_number ? " · п. " + source.clause_number : "");
+    const open = create("button", "Открыть в PDF", "citation-source");
+    open.type = "button";
+    open.addEventListener("click", () => openDocument(chat, source, quote));
+    details.append(create("summary", page), create("blockquote", quote), open);
+    block.append(details);
+  }
+  return block;
+}
+
+function comparePolicyFields(fields) {
+  if (fields.some(field => !field)) return "missing";
+  const values = fields.map(field => field.value.trim().replace(/\s+/gu, " ").toLowerCase());
+  return values[0] === values[1] ? "same" : "different";
+}
+
+function policyTable(items) {
+  const container = create("div", "", "policy-scroll");
+  const table = create("table");
+  const head = table.createTHead().insertRow();
+  head.append(create("th", "Условие"));
+  for (const { chat } of items) head.append(create("th", chat.fileName));
+  const rows = table.createTBody();
+  const labels = new Set(items.flatMap(({ data }) => data.fields.map(field => field.label)));
+  const unchanged = [];
+  for (const label of labels) {
+    const row = rows.insertRow();
+    const title = create("th", label);
+    title.scope = "row";
+    row.append(title);
+    const fields = items.map(({ data }) => data.fields.find(field => field.label === label));
+    if (items.length === 2) {
+      const state = comparePolicyFields(fields);
+      if (state === "same") unchanged.push(row);
+      else title.append(create("span", state === "missing" ? "Недостаточно данных" : "Текст отличается", "policy-difference"));
+    }
+    items.forEach(({ chat }, index) => row.insertCell().append(policyValue(chat, fields[index])));
+  }
+  if (!labels.size) return create("p", "Для таблицы нет подтверждённых условий.", "policy-muted");
+  if (items.length === 2) {
+    const toggle = create("button", "Скрыть совпадающие строки (" + unchanged.length + ")", "citation-source");
+    toggle.type = "button";
+    toggle.disabled = !unchanged.length;
+    const empty = create("p", "Все найденные значения в таблице совпадают.", "policy-muted");
+    empty.hidden = true;
+    toggle.addEventListener("click", () => {
+      const hide = !unchanged[0].hidden;
+      for (const row of unchanged) row.hidden = hide;
+      empty.hidden = !hide || unchanged.length !== labels.size;
+      toggle.textContent = hide ? "Показать все строки" : "Скрыть совпадающие строки (" + unchanged.length + ")";
+    });
+    container.append(toggle, empty);
+  }
+  container.append(table);
+  return container;
+}
+
+function policyRisks({ chat, data }) {
+  const section = create("section", "", "policy-risks");
+  section.append(create("h3", "Ограничения и исключения"));
+  if (data.rules_notice) section.append(create("p", data.rules_notice, "policy-muted"));
+  if (data.public_rules?.pdf_url) {
+    const link = create("button", "Подобраны правила · " + data.public_rules.name, "citation-source");
+    link.type = "button";
+    link.addEventListener("click", () => openDocument(chat, data.public_rules));
+    section.append(link);
+  }
+  if (!data.risks.length) section.append(create("p", "Для оценки ограничений недостаточно подтверждённых фрагментов."));
+  for (const risk of data.risks) {
+    section.append(create("h4", risk.label), policyValue(chat, risk));
+  }
+  return section;
+}
+
+function policyEndDate(data) {
+  const term = data?.fields?.find(field => field.label === "Срок действия")?.value;
+  if (!term) return "";
+  const matches = [...term.matchAll(/\b(?:(\d{1,2})[./-](\d{1,2})[./-](\d{4})|(\d{4})-(\d{2})-(\d{2}))\b/g)];
+  if (matches.length !== 2 && !(matches.length === 1 && /(?:до|по)\s*$/i.test(term.slice(0, matches[0].index)))) return "";
+  const dates = [];
+  for (const [, day, month, year, isoYear, isoMonth, isoDay] of matches) {
+    const date = isoYear ? [isoYear, isoMonth, isoDay] : [year, month.padStart(2, "0"), day.padStart(2, "0")];
+    const iso = date.join("-");
+    if (!Number.isFinite(Date.parse(iso)) || new Date(iso).toISOString().slice(0, 10) !== iso) return "";
+    dates.push(iso);
+  }
+  return dates[0] <= dates.at(-1) ? dates.at(-1) : "";
+}
+
+function policyReminder(data) {
+  const form = create("form", "", "policy-reminder");
+  const label = create("label", "Когда напомнить о продлении");
+  const date = create("input");
+  date.type = "date";
+  date.required = true;
+  const now = new Date();
+  date.min = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const end = policyEndDate(data);
+  if (end && end >= date.min) {
+    const weekBefore = new Date(Date.parse(end) - 7 * 86400000).toISOString().slice(0, 10);
+    date.value = weekBefore < date.min ? date.min : weekBefore;
+  }
+  label.append(date);
+  const submit = create("button", "Скачать для календаря (.ics)", "primary");
+  form.append(label, submit);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+    const lines = [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Oblomis//Policy//RU", "BEGIN:VEVENT",
+      "UID:" + crypto.randomUUID() + "@oblomis", "DTSTAMP:" + stamp,
+      "DTSTART;VALUE=DATE:" + date.value.replaceAll("-", ""),
+      "SUMMARY:Продлить полис", "BEGIN:VALARM", "ACTION:DISPLAY",
+      "DESCRIPTION:Продлить полис", "TRIGGER:PT9H", "END:VALARM", "END:VEVENT", "END:VCALENDAR", "",
+    ];
+    const link = create("a");
+    link.href = URL.createObjectURL(new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" }));
+    link.download = "policy-reminder.ics";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  });
+  return form;
+}
+
+async function displayPolicy(chat, other = null) {
+  const dialog = byId("policy-profile");
+  const body = byId("profile-body");
+  const loading = create("p", "Проверяем условия и ищем ограничения…", "policy-muted");
+  loading.setAttribute("role", "status");
+  body.replaceChildren(loading);
+  byId("profile-title").textContent = other ? "Сравнение полисов" : "Карточка полиса";
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+  const toolbar = create("div", "", "policy-toolbar");
+  const candidates = [...chats.values()].filter(item => item !== chat && item.fileName);
+  if (candidates.length) {
+    const select = create("select");
+    select.setAttribute("aria-label", "Сравнить с другим полисом");
+    select.add(new Option("Сравнить с другим полисом…", ""));
+    for (const item of candidates) {
+      select.add(new Option(item.name === item.fileName ? item.name : item.name + " · " + item.fileName, item.id));
+    }
+    select.value = other?.id ?? "";
+    select.addEventListener("change", () => displayPolicy(chat, chats.get(select.value)));
+    toolbar.append(select);
+  } else {
+    toolbar.append(create("span", "Для сравнения добавьте второй полис в отдельный чат.", "policy-muted"));
+  }
+  if (other) {
+    const back = create("button", "К карточке", "citation-source");
+    back.addEventListener("click", () => displayPolicy(chat));
+    toolbar.append(back);
+  }
+  try {
+    const items = [{ chat, data: await loadPolicyProfile(chat) }];
+    if (other && dialog.open && loading.isConnected) items.push({ chat: other, data: await loadPolicyProfile(other) });
+    if (!dialog.open || !loading.isConnected) return;
+    body.replaceChildren(toolbar, policyTable(items));
+    if (!other) {
+      const refresh = create("button", "Обновить карточку", "citation-source");
+      refresh.type = "button";
+      refresh.addEventListener("click", () => {
+        delete chat.policyProfile;
+        displayPolicy(chat);
+      });
+      toolbar.append(refresh);
+    }
+    const risks = create("div", "", "policy-risk-grid");
+    for (const item of items) {
+      const section = policyRisks(item);
+      if (other) section.prepend(create("strong", item.chat.fileName));
+      risks.append(section);
+    }
+    body.append(risks);
+    if (!other) body.append(policyReminder(items[0].data));
+  } catch (error) {
+    if (!dialog.open || !loading.isConnected) return;
+    const retry = create("button", "Повторить", "primary");
+    retry.addEventListener("click", () => displayPolicy(chat, other));
+    const reason = error.name === "Error" ? error.message : "Не удалось получить ответ. Проверьте подключение.";
+    body.replaceChildren(toolbar, create("p", reason), retry);
+  }
+}

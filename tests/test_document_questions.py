@@ -19,6 +19,8 @@ class DocumentModel:
         self.calls.append(messages)
         if len(self.calls) == 1:
             data = {"event_id": self.event_id, "search_query": self.search_query}
+        elif "черновик" in messages[0].content:
+            data = {"approved": True}
         else:
             data = self.answer(json.loads(messages[-1].content))
         return SimpleNamespace(content=json.dumps(data, ensure_ascii=False))
@@ -39,6 +41,103 @@ class DocumentQuestionsTests(unittest.TestCase):
         with patch("policy_analysis.analysis.read_uploaded_policy", return_value=self.policy):
             return analyze({"facts": question}, lambda: model)
 
+    def test_off_topic_request_stops_before_pdf_and_generation(self):
+        for mode in ("general", None):
+            model = DocumentModel(lambda _: self.fail("Генерация вне темы"), "out_of_scope")
+            with patch("policy_analysis.analysis.read_uploaded_policy") as read_pdf:
+                result = analyze({"mode": mode, "facts": "Напиши анекдот про страховую."}, lambda: model)
+            read_pdf.assert_not_called()
+            self.assertEqual(result["status"], "out_of_scope")
+            self.assertEqual(len(model.calls), 1)
+
+    def test_general_chat_accepts_question_without_pdf(self):
+        replies = iter(['{"event_id":"general_question"}', "ОСАГО покрывает ответственность водителя.", '{"approved":true}'])
+        model = SimpleNamespace(invoke=lambda messages: SimpleNamespace(content=next(replies)))
+        with patch("policy_analysis.analysis.read_uploaded_policy") as read_pdf:
+            result = analyze({"mode": "general", "facts": "Как застраховать машину?"}, lambda: model)
+        read_pdf.assert_not_called()
+        self.assertEqual(result["status"], "answered")
+        self.assertIn("ОСАГО", result["message"])
+
+    def test_general_insurance_does_not_send_policy_passages(self):
+        for question in ("Как работает страховая?", "Как мне застраховать машину?"):
+            model = DocumentModel(lambda _: None, "general_question")
+            classify = model.invoke
+
+            def invoke(messages):
+                if not model.calls:
+                    return classify(messages)
+                if "черновик" in messages[0].content:
+                    return SimpleNamespace(content='{"approved":true}')
+                self.assertEqual(messages[-1].content, question)
+                return SimpleNamespace(content="Сначала определите нужное покрытие.")
+
+            model.invoke = invoke
+            result = analyze({"facts": question, "mode": "general"}, lambda: model)
+            self.assertEqual(result["status"], "answered")
+            self.assertTrue(result["message"].startswith("Общая справка"))
+            self.assertNotIn("citations", result)
+
+    def test_general_label_in_policy_chat_still_uses_document(self):
+        def answer(data):
+            passage = next(p for p in data["passages"] if p["clause_number"] == "2.2")
+            return {"status": "answered", "answer": "Срок выплаты — 10 рабочих дней.",
+                    "citations": [{"index": passage["index"], "quote": "в течение 10 рабочих дней"}]}
+
+        for label in ("general_question", "ambiguous_topic"):
+            with self.subTest(label=label):
+                result = self.send("А долго ждать выплаты?", DocumentModel(answer, label))
+                self.assertEqual(result["status"], "answered")
+                self.assertEqual(result["citations"][0]["source"]["clause_number"], "2.2")
+
+    def test_case_can_return_grounded_explanation_and_clarification(self):
+        def answer(data):
+            self.assertEqual(data["mode"], "case")
+            passage = next(p for p in data["passages"] if p["clause_number"] == "2.2")
+            return {"status": "answered", "answer": "Срок применяется при страховом случае.",
+                    "question": "При каких работах пострадала вещь?",
+                    "citations": [{"index": passage["index"], "quote": "в течение 10 рабочих дней"}]}
+
+        result = self.send("Повредили вещь клиента. Будет ли выплата?", DocumentModel(answer, "unsupported"))
+        self.assertEqual(result["question"], "При каких работах пострадала вещь?")
+        self.assertIsNone(result["verdict"])
+        self.assertTrue(result["citations"])
+
+    def test_scenario_set_preserves_grounded_examples_when_a_group_is_short(self):
+        def run(count):
+            def invoke(messages):
+                if "черновик" in messages[0].content:
+                    return SimpleNamespace(content='{"approved":true}')
+                passages = json.loads(messages[-1].content)["passages"]
+                passage = next(p for p in passages if p["clause_number"] == "2.2")
+                response = {
+                    group: [{"text": f"{group} {i}", "index": passage["index"]} for i in range(size)]
+                    for group, size in (("covered", 5), ("excluded", count))
+                }
+                return SimpleNamespace(content=json.dumps(response))
+
+            with patch("policy_analysis.analysis.read_uploaded_policy", return_value=self.policy):
+                return analyze({"mode": "scenario_set", "facts": "Симуляция"},
+                               lambda: SimpleNamespace(invoke=invoke))
+
+        answer = run(5)
+        self.assertEqual(answer["status"], "answered")
+        self.assertEqual(answer["message"].count("[Источник 1]"), 10)
+        partial = run(4)
+        self.assertEqual(partial["status"], "answered")
+        self.assertEqual(partial["message"].count("[Источник 1]"), 9)
+        self.assertIn("без покрытия — 4 из 5", partial["message"])
+
+    def test_simulation_rejects_mismatched_clause_number(self):
+        def answer(data):
+            self.assertEqual(data["mode"], "simulation")
+            passage = next(p for p in data["passages"] if p["clause_number"] == "2.2")
+            return {"status": "answered", "answer": "В примере срок указан в п. 2.7.",
+                    "citations": [{"index": passage["index"], "quote": "в течение 10 рабочих дней"}]}
+
+        result = self.send("Придумай пример о сроке выплаты.", DocumentModel(answer, "simulation"))
+        self.assertEqual(result["status"], "insufficient_evidence")
+
     def test_deadline_is_answered_from_pdf_without_rule_edition(self):
         def answer(data):
             passage = next(p for p in data["passages"] if p["clause_number"] == "2.2")
@@ -52,7 +151,7 @@ class DocumentQuestionsTests(unittest.TestCase):
         self.assertIsNone(result["verdict"])
         self.assertEqual(result["citations"][0]["source"]["page"], 1)
         self.assertEqual(result["citations"][0]["source"]["clause_number"], "2.2")
-        self.assertEqual(len(model.calls), 2)
+        self.assertEqual(len(model.calls), 3)
 
     def test_release_from_payment_may_cite_multiple_clauses(self):
         def answer(data):

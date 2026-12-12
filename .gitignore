@@ -12,3 +12,6 @@ htmlcov/
 build/
 dist/
 .chroma/
+
+.data/
+.DS_Store

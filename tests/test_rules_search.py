@@ -1,6 +1,5 @@
 import json
 import unittest
-from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -15,7 +14,6 @@ def document(filename, document_id, text):
     return Policy(document_id, filename, pages, extract_clause_fragments(pages, document_id))
 
 
-@unittest.skipUnless(find_spec("chromadb"), "Установите .[search] для проверки ChromaDB")
 class RulesSearchTests(unittest.TestCase):
     def test_public_search_filters_out_private_policies_and_keeps_source(self):
         rules = document("rules.pdf", "a" * 64, "2. Угон автомобиля покрывается.")

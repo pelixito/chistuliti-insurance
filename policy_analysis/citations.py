@@ -27,4 +27,10 @@ def attach_citations(agent_input: dict, result: dict) -> dict:
         if key not in seen:
             citations.append({"role": role, "quote": item["quote"], "source": source})
             seen.add(key)
-    return {**result, "verdict": {**verdict, "citations": citations}}
+    details = {
+        **verdict,
+        "citations": citations,
+        "loss_rub": agent_input.get("case_facts", {}).get("loss_rub"),
+        "deductible_kind": (clause.get("deductible") or {}).get("kind"),
+    }
+    return {**result, "verdict": details}

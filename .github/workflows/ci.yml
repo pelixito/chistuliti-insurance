@@ -45,11 +45,21 @@ jobs:
 
       - name: Check site startup
         run: |
-          python -m pip install ".[search]"
-          python -m compileall -q policy_analysis
-          python -m unittest discover -s tests -v
-          python -m policy_analysis.web --help
+          python -m pip install uv
+          uv sync --locked --no-editable
+          uv run --locked --no-sync python -m compileall -q policy_analysis
+          uv run --locked --no-sync python -m unittest discover -s tests -v
+          uv run --locked --no-sync python -m policy_analysis.web --help
           node --check web/home.js
           node --check web/app.js
           node --check web/draft.js
           node --check web/rules.js
+          node --check web/theme.js
+          node --check web/profile.js
+          node --check web/report.js
+          node --check web/citation.js
+          node --test tests/*.test.js
+          (source .venv/bin/activate && cd /tmp && python -c "from policy_analysis.web import WEB_ROOT; from policy_analysis.paths import GIGACHAT_CA_PATH; assert (WEB_ROOT / 'index.html').is_file() and GIGACHAT_CA_PATH.is_file()")
+      - name: Audit dependencies
+        run: |
+          uv audit --locked

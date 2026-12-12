@@ -19,11 +19,15 @@ const input = byId("file-input");
 const fileError = byId("file-error");
 const categoryDialog = byId("category-dialog");
 const policyCategory = byId("policy-category");
+const accountButton = byId("account");
+const accountMenu = byId("account-menu");
+const accountControl = accountButton.parentElement;
 const accountDialog = byId("account-dialog");
 const documentDialog = byId("document-dialog");
 const documentPreview = byId("document-preview");
 const composer = byId("composer");
 const question = byId("question");
+const suggestions = byId("question-suggestions");
 const analysisActions = byId("analysis-actions");
 const attachRules = byId("attach-policy-rules");
 const rulesInput = byId("policy-rules-input");
@@ -32,34 +36,43 @@ const retryAnalysis = byId("retry-analysis");
 const newAnalysis = byId("new-analysis");
 const sendButton = byId("send");
 const privacyText = byId("privacy-text");
+const localChatEntry = byId("local-chat-entry");
 const chatScroll = byId("chat-scroll");
 const messages = byId("messages");
 const main = document.querySelector(".main");
 
+const generalFolder = "general-insurance";
+const generalGreeting = "Спросите, как работает страхование, чем отличаются ОСАГО и КАСКО или как выбрать полис.";
 const folders = new Map([
+  [generalFolder, { id: generalFolder, name: "Общие вопросы", icon: "folder" }],
   ["КАСКО", { id: "КАСКО", name: "КАСКО", icon: "car" }],
   ["ОСАГО", { id: "ОСАГО", name: "ОСАГО", icon: "shield" }],
   ["ДМС", { id: "ДМС", name: "ДМС", icon: "heart" }],
 ]);
 const connectedMode = location.protocol !== "file:";
-const activeRequests = new Set();
+const activeRequests = new Map();
+window.addEventListener("DOMContentLoaded", () => setupProfile());
+byId("cancel-analysis").addEventListener("click", () => activeRequests.get(currentChat?.id)?.abort());
 const rulesUploads = new Set();
-const offlinePdfGreeting = "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF. Разбор загруженных документов пока не подключён.";
+const connectedPdfGreeting = "Полис добавлен. Задайте вопрос о договоре или опишите событие.";
+const offlinePdfGreeting = "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF.";
 const previousGreetings = [
+  connectedPdfGreeting,
   offlinePdfGreeting,
+  "Полис добавлен. Нажмите на название файла вверху, чтобы открыть PDF. Разбор загруженных документов пока не подключён.",
   "Полис добавлен. Выберите событие и опишите, что произошло.",
   "Полис добавлен. Опишите, что произошло с автомобилем.",
 ];
 const chats = new Map();
-const openFolders = new Set(["КАСКО"]);
-const pendingFolders = new Set();
-const pendingChats = new Set();
+const loadedChats = new WeakSet();
+const savedAttachments = new WeakMap();
+let openSequence = 0;
+const openFolders = new Set([generalFolder, "КАСКО"]);
 let currentChat = null;
 let category = "КАСКО";
 let saveName;
 let pendingFile = null;
 let previewUrl = null;
-let dbPromise;
 let workspaceReady;
 
 function icon(name) {
@@ -79,92 +92,115 @@ function create(tag, content, className) {
   return element;
 }
 
-function openDatabase() {
-  if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
-      const request = indexedDB.open("insurance-chat", 2);
-      request.onupgradeneeded = ({ oldVersion }) => {
-        if (oldVersion < 1) request.result.createObjectStore("policies", { keyPath: "id" });
-        request.result.createObjectStore("folders", { keyPath: "id" });
-      };
-      request.onsuccess = () => {
-        const db = request.result;
-        db.onversionchange = () => db.close();
-        resolve(db);
-      };
-      request.onerror = () => reject(request.error);
-    });
-  }
-  return dbPromise;
+let workspaceContext = "";
+const sessionSignal = "insurance-workspace-session";
+window.addEventListener("storage", event => {
+  if (event.key === sessionSignal) location.reload();
+});
+
+function notifySessionChange() {
+  try { localStorage.setItem(sessionSignal, crypto.randomUUID()); } catch {}
 }
 
-function showStorageNotice() {
-  storageNotice.textContent = "Браузер не смог сохранить изменения. Они доступны на этой странице до её закрытия.";
+async function api(path, body) {
+  const headers = { "X-Workspace-Session": workspaceContext };
+  const options = { headers };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    options.method = "POST";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || "Ошибка сервера.");
+  return data;
+}
+
+async function serialize(value) {
+  if (value instanceof Blob) return { __pdfBlob: await encodePdf(value), type: value.type, name: value.name || "document.pdf" };
+  if (Array.isArray(value)) return Promise.all(value.map(serialize));
+  if (value && typeof value === "object") {
+    const entries = await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await serialize(item)]));
+    return Object.fromEntries(entries);
+  }
+  return value;
+}
+
+function deserialize(value) {
+  if (value && typeof value === "object" && typeof value.__pdfBlob === "string") {
+    const bytes = Uint8Array.from(atob(value.__pdfBlob), c => c.charCodeAt(0));
+    if (value.type !== "application/pdf" || !new TextDecoder().decode(bytes.subarray(0, 1024)).includes("%PDF-")) {
+      throw new Error("Некорректный PDF.");
+    }
+    return new File([bytes], value.name, { type: "application/pdf" });
+  }
+  if (Array.isArray(value)) return value.map(deserialize);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, deserialize(v)]));
+  return value;
+}
+
+function showStorageNotice(message = "Не удалось сохранить изменения на сервере. Проверьте подключение.") {
+  storageNotice.textContent = message;
   storageNotice.hidden = false;
 }
 
 async function restoreWorkspace() {
-  const slowStorage = setTimeout(() => {
-    storageNotice.textContent = "Ждём доступа к локальному хранилищу. Папки и чаты уже можно открывать и создавать.";
-    storageNotice.hidden = false;
-  }, 4000);
   try {
-    const db = await openDatabase();
-    const transaction = db.transaction(["policies", "folders"]);
-    const load = (storeName) => new Promise((resolve, reject) => {
-      const request = transaction.objectStore(storeName).getAll();
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const [savedFolders, savedChats] = await Promise.all([load("folders"), load("policies")]);
-    storageNotice.hidden = true;
-    for (const folder of savedFolders) {
-      if (!pendingFolders.has(folder.id)) folders.set(folder.id, folder);
+    const session = await api("/api/session");
+    if (!session.login) {
+      if (new URLSearchParams(location.search).get("auth") === "register") byId("auth-switch").click();
+      byId("auth-dialog").showModal();
+      return;
     }
-    for (const chat of savedChats) {
-      if (chat.id === "demo" || pendingChats.has(chat.id)) continue;
-      if (chat.file) chat.fileName ??= chat.name;
-      if (!chat.file && chat.practice) delete chat.messages;
-      chats.set(chat.id, chat);
-      if (currentChat?.id === chat.id) {
-        chat.messages ??= currentChat.messages;
-        currentChat = chat;
+    workspaceContext = session.context;
+    showProfile(session.login);
+    const saved = await api("/api/workspace");
+    for (const [entries, target] of [[saved.folders, folders], [saved.policies, chats]]) {
+      for (const record of entries) {
+        try {
+          const entry = deserialize(record);
+          if (target === folders && !entry.icon) entry.icon = "folder";
+          target.set(entry.id, entry);
+        } catch { showStorageNotice("Не удалось открыть одну из сохранённых записей."); }
       }
     }
-    if (savedFolders.length || savedChats.length) {
-      const focusedId = document.activeElement?.id;
-      const chatWasFocused = document.activeElement?.getAttribute("aria-current") === "true";
-      const buttons = renderFolders();
-      const focused = chatWasFocused ? buttons.get(currentChat?.id) : byId(focusedId);
-      if (focused && document.activeElement === document.body) focused.focus();
-      updateChatHeader();
-      renderChat();
-    }
-  } catch {
-    showStorageNotice();
-  } finally {
-    clearTimeout(slowStorage);
-    pendingFolders.clear();
-    pendingChats.clear();
-  }
+    renderFolders();
+    updateChatHeader();
+    renderChat();
+  } catch { showStorageNotice(); }
 }
 
-async function save(storeName, entry) {
+let saveQueue = Promise.resolve();
+async function save(storeName, entry, remove = false) {
   try {
-    const pending = storeName === "folders" ? pendingFolders : pendingChats;
-    pending.add(entry.id);
-    await workspaceReady;
-    pending.delete(entry.id);
-    const db = await openDatabase();
-    await new Promise((resolve, reject) => {
-      const transaction = db.transaction(storeName, "readwrite");
-      transaction.oncomplete = resolve;
-      transaction.onabort = () => reject(transaction.error);
-      transaction.objectStore(storeName).put(entry);
+    const isChat = storeName === "policies";
+    const attachments = isChat && !remove ? {
+      file: entry.file, rules: Object.entries(entry.rulesDocuments ?? {}),
+    } : null;
+    const metadata = remove ? { id: entry.id } : { ...entry };
+    delete metadata._version;
+    delete metadata.file;
+    delete metadata.rulesDocuments;
+    const snapshot = structuredClone(metadata);
+    const request = saveQueue.then(async () => {
+      const previous = savedAttachments.get(entry);
+      const keep = Boolean(attachments && previous && attachments.file === previous.file &&
+        attachments.rules.length === previous.rules.length &&
+        attachments.rules.every(([id, value], i) => id === previous.rules[i][0] && value === previous.rules[i][1]));
+      if (attachments && !keep) {
+        if (attachments.file) snapshot.file = await serialize(attachments.file);
+        if (attachments.rules.length) snapshot.rulesDocuments = await serialize(Object.fromEntries(attachments.rules));
+      }
+      const result = await api("/api/workspace", {
+        kind: storeName, entry: snapshot, remove, version: entry._version ?? 0, keep_attachments: keep,
+      });
+      entry._version = result.version;
+      if (attachments) savedAttachments.set(entry, attachments);
     });
-  } catch {
-    showStorageNotice();
-  }
+    saveQueue = request.catch(() => {});
+    await request;
+    return true;
+  } catch (error) { showStorageNotice(error.message); return false; }
 }
 
 function setSidebar(open, moveFocus = false) {
@@ -219,15 +255,16 @@ byId("name-form").addEventListener("submit", (event) => {
   saveName(name, chatFolder.value);
 });
 
-function newChat(folderId, chooseFolder = false) {
+function newChat(folderId) {
   editName({
     title: "Новый чат",
     name: "Новый чат",
-    folderId: chooseFolder ? folderId : undefined,
+    folderId,
     action: "Создать чат",
     submit(name, selected) {
-      const chat = { id: crypto.randomUUID(), name, category: chooseFolder ? selected : folderId };
+      const chat = { id: crypto.randomUUID(), name, category: selected };
       chats.set(chat.id, chat);
+      loadedChats.add(chat);
       void save("policies", chat);
       openChat(chat);
     },
@@ -249,7 +286,7 @@ byId("add-folder").addEventListener("click", () => {
     },
   });
 });
-byId("new-chat").addEventListener("click", () => newChat(category, true));
+byId("new-chat").addEventListener("click", () => newChat(category));
 renameChat.addEventListener("click", () => {
   const chat = currentChat;
   editName({
@@ -262,6 +299,29 @@ renameChat.addEventListener("click", () => {
       renderFolders();
     },
   });
+});
+
+const deletingChats = new Set();
+
+byId("delete-chat").addEventListener("click", async () => {
+  const chat = currentChat;
+  if (!chat || activeRequests.has(chat.id) || rulesUploads.has(chat.id) || deletingChats.has(chat.id)) return;
+  if (!window.confirm(`Удалить чат «${chat.name}» вместе с перепиской и приложенными PDF из аккаунта?`)) return;
+  deletingChats.add(chat.id);
+  renderChat();
+  const removed = await save("policies", chat, true);
+  deletingChats.delete(chat.id);
+  if (!removed) {
+    renderChat();
+    return;
+  }
+  chats.delete(chat.id);
+  if (currentChat?.id === chat.id) {
+    activate(null);
+    byId("new-chat").focus();
+  } else {
+    renderFolders();
+  }
 });
 
 function renderFolders() {
@@ -298,7 +358,7 @@ function renderFolders() {
       const button = create("button");
       button.type = "button";
       button.title = chat.name;
-      button.append(icon(chat.file ? "file" : "question-icon"), create("span", chat.name));
+      button.append(icon(chat.fileName ? "file" : "question-icon"), create("span", chat.name));
       if (currentChat?.id === chat.id) button.setAttribute("aria-current", "true");
       button.addEventListener("click", () => openChat(chat));
       buttons.set(chat.id, button);
@@ -306,13 +366,6 @@ function renderFolders() {
       list.append(row);
     }
     if (!list.children.length) list.append(create("li", "Пока нет чатов", "empty"));
-
-    const actions = create("div", "", "folder-actions");
-    const addChat = create("button", "+ Чат");
-    addChat.type = "button";
-    addChat.setAttribute("aria-label", "Новый чат в папке «" + folder.name + "»");
-    addChat.setAttribute("aria-haspopup", "dialog");
-    addChat.addEventListener("click", () => newChat(folder.id));
 
     const renameFolder = create("button", "", "icon-button folder-rename");
     renameFolder.id = "folder-rename-" + folder.id;
@@ -335,8 +388,7 @@ function renderFolders() {
     });
 
     header.append(toggle, renameFolder);
-    actions.append(addChat);
-    content.append(list, actions);
+    content.append(list);
     group.append(header, content);
     folderList.append(group);
   }
@@ -347,6 +399,7 @@ function updateChatHeader() {
   byId("chat-title").textContent = currentChat?.name ?? "Новый чат";
   byId("chat-title").title = currentChat?.name ?? "";
   renameChat.hidden = !currentChat;
+  byId("delete-chat").hidden = !currentChat;
   activeButton.hidden = !currentChat?.file;
   const fileName = currentChat?.fileName ?? currentChat?.name ?? "";
   byId("active-name").textContent = fileName;
@@ -354,7 +407,7 @@ function updateChatHeader() {
 }
 
 function greeting() {
-  return connectedMode ? "Полис добавлен. Задайте вопрос о договоре или опишите событие." : offlinePdfGreeting;
+  return connectedMode ? connectedPdfGreeting : offlinePdfGreeting;
 }
 
 function activate(chat) {
@@ -364,7 +417,9 @@ function activate(chat) {
     openFolders.add(category);
     if (!chat.messages) {
       chat.messages = [];
-      if (chat.file) {
+      if (chat.category === generalFolder && !chat.file) {
+        chat.messages.push({ role: "assistant", text: generalGreeting });
+      } else if (chat.file) {
         chat.messages.push({ role: "assistant", text: greeting() });
       }
     }
@@ -380,46 +435,108 @@ function activate(chat) {
   return renderFolders().get(chat?.id);
 }
 
-function openChat(chat) {
+async function openChat(chat) {
+  const sequence = ++openSequence;
+  if (!loadedChats.has(chat)) {
+    try {
+      const loaded = deserialize(await api("/api/workspace?chat=" + encodeURIComponent(chat.id)));
+      if (sequence !== openSequence) return;
+      Object.assign(chat, loaded);
+      loadedChats.add(chat);
+      savedAttachments.set(chat, { file: chat.file, rules: Object.entries(chat.rulesDocuments ?? {}) });
+    } catch (error) {
+      showStorageNotice(error.message);
+      return;
+    }
+  }
   const row = activate(chat);
   if (!smallScreen.matches && !layout.classList.contains("sidebar-collapsed")) {
     row?.focus();
     return;
   }
   if (smallScreen.matches) setSidebar(false);
-  const target = chat.file ? activeButton : dropzone;
+  const target = connectedMode && chat.category === generalFolder ? question : chat.file ? activeButton : dropzone;
   target.focus();
+}
+
+function renderScenarios(bubble, text) {
+  const match = /^(.*?)^Страховые случаи\r?\n(.*?)^Нестраховые случаи\r?\n(.*)$/ms.exec(text);
+  if (!match) return;
+  bubble.classList.add("scenario-bubble");
+  bubble.replaceChildren();
+  if (match[1].trim()) bubble.append(create("p", match[1].trim(), "scenario-summary"));
+
+  const sections = [
+    { title: "Страховые случаи", content: match[2], style: "covered" },
+    { title: "Нестраховые случаи", content: match[3], style: "excluded" },
+  ];
+  for (const { title, content, style } of sections) {
+    const section = create("section", "", "scenario-section scenario-" + style);
+    section.append(create("h3", title));
+    const examples = content.trim().split(/(?:^|\n)\d+\. +/).slice(1);
+    if (examples.length) {
+      const list = create("ol", "", "scenario-list");
+      for (const example of examples) {
+        const card = create("li", "", "scenario-card");
+        const source = /\s*\[Источник (\d+)\]\s*$/.exec(example);
+        card.append(create("p", source ? example.slice(0, source.index).trim() : example.trim()));
+        if (source) card.append(create("span", "Источник " + source[1], "scenario-source-label"));
+        list.append(card);
+      }
+      section.append(list);
+    } else {
+      section.append(create("p", content.trim(), "scenario-summary"));
+    }
+    bubble.append(section);
+  }
 }
 
 function renderChat() {
   const chat = currentChat;
   const history = chat?.messages ?? [];
   const busy = activeRequests.has(chat?.id);
-  const displayed = busy ? [...history, { role: "assistant", text: "Проверяю условия полиса…" }] : history;
-  const canSend = Boolean(connectedMode && chat?.file);
+  const displayed = busy ? [...history, { role: "assistant", text: chat?.file ? "Проверяю условия полиса" : "Готовлю ответ" }] : history;
+  const general = connectedMode && chat?.category === generalFolder && !chat.file;
+  const canSend = Boolean(connectedMode && (chat?.file || general));
   const uploading = rulesUploads.has(chat?.id);
-  byId("welcome").hidden = Boolean(chat?.file);
+  const deleting = deletingChats.has(chat?.id);
+  renameChat.disabled = deleting;
+  byId("delete-chat").disabled = busy || uploading || deleting;
+  activeButton.disabled = deleting;
+  byId("welcome").hidden = Boolean(chat?.file || general);
   byId("conversation").hidden = !displayed.length;
   messages.replaceChildren();
   for (const message of displayed) {
     const row = create("div", "", "message " + message.role);
+    if (busy && message === displayed.at(-1)) row.classList.add("is-loading");
     if (message.role === "assistant") {
-      const avatar = create("span", "", "assistant-avatar");
-      avatar.append(icon("shield"));
+      const avatar = create("img", "", "assistant-avatar");
+      avatar.src = "assets/brand.svg?v=3";
+      avatar.alt = "Обломис";
       row.append(avatar);
     }
-    const text = connectedMode && message === history[0] && previousGreetings.includes(message.text)
+    const text = chat?.file && message === history[0] && message.role === "assistant" && previousGreetings.includes(message.text)
       ? greeting()
       : message.text;
     const bubble = create("div", text, "bubble");
+    if (message.report) renderEventReport(bubble, message, chat);
+    else if (message.numberedSources) renderScenarios(bubble, text);
+    if (row.classList.contains("is-loading")) {
+      bubble.setAttribute("role", "status");
+      const dots = create("span", "", "thinking-dots");
+      dots.setAttribute("aria-hidden", "true");
+      for (let i = 0; i < 3; i++) dots.append(create("span"));
+      bubble.append(dots);
+    }
     if (connectedMode && message.citations?.length) {
       const list = create("ul", "", "citation-list");
-      for (const { source, quote } of message.citations) {
-        const label = [source.source_file, "стр. " + source.page];
+      for (const [index, { source, quote }] of message.citations.entries()) {
+        const filename = message.numberedSources ? `Источник ${index + 1} · ${source.source_file}` : source.source_file;
+        const label = [filename, "стр. " + source.page];
         if (source.clause_number) label.push("п. " + source.clause_number);
         const button = create("button", label.join(", "), "citation-source");
         button.type = "button";
-        button.addEventListener("click", () => openDocument(chat, source));
+        button.addEventListener("click", () => openDocument(chat, source, quote));
         const item = create("li");
         item.append(button, create("blockquote", quote));
         list.append(item);
@@ -430,20 +547,37 @@ function renderChat() {
     messages.append(row);
   }
   chatScroll.scrollTop = displayed.length ? chatScroll.scrollHeight : 0;
+  byId("cancel-analysis").hidden = !busy;
   composer.hidden = !canSend;
+  suggestions.hidden = general || !canSend || busy || uploading || history.some(message => message.role === "user");
   analysisActions.hidden = !canSend;
-  attachRules.disabled = busy || uploading;
+  attachRules.hidden = general;
+  localChatEntry.hidden = connectedMode;
+  byId("simulate-incidents").hidden = !connectedMode || !chat?.file;
+  byId("simulate-incidents").disabled = busy || uploading || deleting;
+  attachRules.disabled = busy || uploading || deleting;
   attachRules.textContent = chat?.activeRulesId ? "Заменить PDF правил" : "Приложить PDF правил";
   retryAnalysis.hidden = !chat?.retryAnalysis || chat.needsRules;
-  retryAnalysis.disabled = busy || uploading;
+  retryAnalysis.disabled = busy || uploading || deleting;
   newAnalysis.hidden = !(chat?.pendingAnalysis || chat?.retryAnalysis);
-  newAnalysis.disabled = busy || uploading;
-  sendButton.disabled = busy || uploading;
-  question.placeholder = chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : "Задайте вопрос о договоре или опишите событие…";
+  newAnalysis.disabled = busy || uploading || deleting;
+  sendButton.disabled = busy || uploading || deleting;
+  const rulesList = byId("rules-documents");
+  rulesList.replaceChildren();
+  for (const [id, rules] of Object.entries(chat?.rulesDocuments ?? {})) {
+    const button = create("button", "Правила: " + rules.name);
+    button.type = "button";
+    button.disabled = deleting;
+    button.addEventListener("click", () => openDocument(chat, { document_kind: "rules", document_id: id }));
+    rulesList.append(button);
+  }
+  rulesList.hidden = !rulesList.childElementCount;
+  question.placeholder = chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : general ? "Задайте вопрос о страховании…" : "Задайте вопрос о договоре или опишите событие…";
   question.setAttribute("aria-label", question.placeholder);
-  privacyText.textContent = canSend && connectedMode
+  window.refreshProfile?.();
+  privacyText.textContent = general ? "Вопрос отправляется в GigaChat." : canSend
     ? "Описание события, уточнения и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
-    : "Файлы хранятся в браузере.";
+    : "Файлы сохраняются в вашем аккаунте на локальном сервере.";
 }
 
 function encodePdf(file) {
@@ -455,26 +589,33 @@ function encodePdf(file) {
   });
 }
 
-function assistantReply(result) {
+function assistantReply(result, input) {
   if (!result.verdict) {
     if (result.question) {
-      return { role: "assistant", text: [result.message, result.question].filter(Boolean).join("\n") };
+      return { role: "assistant", text: [result.message, result.question].filter(Boolean).join("\n"), citations: result.citations };
     }
     const heading = result.status === "insufficient_evidence" ? "Недостаточно данных\n" : "";
-    return { role: "assistant", text: heading + result.message, citations: result.citations, retryable: result.retryable === true };
+    return { role: "assistant", text: heading + result.message, citations: result.citations, numberedSources: result.numbered_sources, retryable: result.retryable === true };
   }
   const verdict = result.verdict;
   const heading = verdict.outcome === "payout" ? "Выплата" : "Отказ";
   const lines = [heading, verdict.reason];
   if (verdict.limit_rub != null) lines.push("Лимит: " + verdict.limit_rub.toLocaleString("ru-RU") + " ₽");
   if (verdict.deductible_rub != null) lines.push("Франшиза: " + verdict.deductible_rub.toLocaleString("ru-RU") + " ₽");
-  return { role: "assistant", text: lines.join("\n"), citations: verdict.citations };
+  return {
+    role: "assistant", text: lines.join("\n"), citations: verdict.citations,
+    report: {
+      outcome: verdict.outcome, reason: verdict.reason, limit: verdict.limit_rub,
+      deductible: verdict.deductible_rub, kind: verdict.deductible_kind,
+      loss: verdict.loss_rub, incident: input.facts,
+    },
+  };
 }
 
 async function sendQuestion(text) {
   const chat = currentChat;
   const cleaned = text.trim();
-  if (!cleaned || activeRequests.has(chat?.id) || rulesUploads.has(chat?.id) || !connectedMode || !chat?.file) return;
+  if (!cleaned || activeRequests.has(chat?.id) || rulesUploads.has(chat?.id) || deletingChats.has(chat?.id) || !connectedMode || !chat || (!chat.file && chat.category !== generalFolder)) return;
   const pending = chat.pendingAnalysis;
   const input = pending ? {
     ...pending.input,
@@ -497,30 +638,53 @@ async function sendQuestion(text) {
   await requestAnalysis(chat, input);
 }
 
+byId("simulate-incidents").addEventListener("click", () => {
+  const chat = currentChat;
+  if (!chat?.file || activeRequests.has(chat.id) || rulesUploads.has(chat.id) || deletingChats.has(chat.id)) return;
+  const facts = "Составь по полису пять страховых и пять нестраховых случаев.";
+  chat.messages.push({ role: "user", text: facts });
+  delete chat.pendingAnalysis;
+  void requestAnalysis(chat, { mode: "scenario_set", facts });
+});
+
 async function requestAnalysis(chat, input) {
   const file = chat.file;
+  const general = chat.category === generalFolder && !file;
   const history = chat.messages;
-  activeRequests.add(chat.id);
+  const controller = new AbortController();
+  activeRequests.set(chat.id, controller);
   chat.retryAnalysis = input;
   delete chat.needsRules;
   void save("policies", chat);
   renderChat();
   let result;
   try {
-    const payload = { ...input, filename: chat.fileName, pdf_base64: await encodePdf(file) };
+    const payload = file
+      ? { ...input, mode: input.mode ?? "policy", filename: chat.fileName, pdf_base64: await encodePdf(file) }
+      : { ...input, mode: "general" };
     const rules = chat.rulesDocuments?.[chat.activeRulesId];
-    if (rules) {
+    if (file && rules) {
       payload.rules_document = { filename: rules.name, pdf_base64: await encodePdf(rules.file) };
     }
     const response = await fetch("/api/analyze", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Workspace-Session": workspaceContext },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(input.mode === "scenario_set" ? 110000 : 80000)]),
     });
     result = await response.json();
+    if (general && response.status === 400 && result.message?.startsWith("Выберите PDF")) {
+      result = {
+        status: "error",
+        retryable: true,
+        message: "Запущена старая версия сервера. Перезапустите сервер и нажмите «Повторить проверку». Для этого чата PDF не нужен.",
+      };
+    }
   } catch {
     result = { status: "error", retryable: true, message: "Связь прервалась или сервер не успел ответить. Повторите проверку." };
+  }
+  if (controller.signal.aborted) {
+    result = { status: "error", retryable: true, message: "Ожидание остановлено. Сервер может завершить обработку запроса." };
   }
   activeRequests.delete(chat.id);
   if (chat.file === file && chat.messages === history) {
@@ -529,7 +693,7 @@ async function requestAnalysis(chat, input) {
     if (result.question) chat.pendingAnalysis = { input: eventInput, question: result.question };
     if (result.retryable || result.requires_rules) chat.retryAnalysis = eventInput;
     if (result.requires_rules) chat.needsRules = true;
-    history.push(assistantReply(result));
+    history.push(assistantReply(result, input));
     void save("policies", chat);
   }
   if (currentChat?.id === chat.id) renderChat();
@@ -539,6 +703,15 @@ function updateComposer() {
   question.style.height = "";
   if (question.scrollHeight > 40) question.style.height = Math.min(question.scrollHeight, 120) + "px";
 }
+
+suggestions.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  question.value = button.textContent;
+  question.setCustomValidity("");
+  updateComposer();
+  question.focus();
+});
 
 question.addEventListener("input", () => {
   question.setCustomValidity("");
@@ -637,18 +810,26 @@ for (const eventName of ["dragover", "drop"]) {
 byId("category-form").addEventListener("submit", (event) => {
   event.preventDefault();
   if (!pendingFile || !categoryDialog.open) return;
+  if (deletingChats.has(currentChat?.id)) return;
   const chat = currentChat ?? { id: crypto.randomUUID(), category: policyCategory.value, name: pendingFile.name };
+  const keepHistory = !chat.file && chat.messages?.length;
   chat.file = pendingFile.slice(0, pendingFile.size, "application/pdf");
   chat.fileName = pendingFile.name;
+  delete chat.policyProfile;
   delete chat.practice;
-  delete chat.messages;
+  delete chat.activeRulesId;
+  delete chat.needsRules;
+  if (!keepHistory) delete chat.messages;
   delete chat.pendingAnalysis;
   delete chat.retryAnalysis;
   chats.set(chat.id, chat);
+  loadedChats.add(chat);
+  ++openSequence;
   void save("policies", chat);
   categoryDialog.close();
   activate(chat);
-  activeButton.focus();
+  if (connectedMode) profileUploaded(chat);
+  (connectedMode ? question : activeButton).focus();
 });
 categoryDialog.addEventListener("close", () => { pendingFile = null; });
 
@@ -667,7 +848,12 @@ rulesInput.addEventListener("change", async () => {
       const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
       const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
       chat.rulesDocuments ??= {};
+      if (!chat.rulesDocuments[id] && Object.keys(chat.rulesDocuments).length >= 3) {
+        notice = "Удалите один из сохранённых файлов правил перед загрузкой.";
+        return;
+      }
       chat.rulesDocuments[id] = { name: file.name, file: file.slice(0, file.size, "application/pdf") };
+      delete chat.policyProfile;
       chat.activeRulesId = id;
       delete chat.needsRules;
       void save("policies", chat);
@@ -685,51 +871,129 @@ rulesInput.addEventListener("change", async () => {
   }
 });
 
-function profileName() {
-  try {
-    return localStorage.getItem("insurance-chat-profile") || "Гость";
-  } catch {
-    return byId("account-name").textContent;
-  }
-}
-
 function showProfile(name) {
   byId("account-name").textContent = name;
   byId("avatar").textContent = Array.from(name)[0].toLocaleUpperCase("ru");
+  accountButton.setAttribute("aria-label", name + " — меню аккаунта");
 }
 
-byId("account").addEventListener("click", () => {
-  const name = profileName();
-  byId("profile-name").value = name === "Гость" ? "" : name;
-  accountDialog.showModal();
+function setAccountMenu(open) {
+  if (accountMenu.hidden === !open) return;
+  accountMenu.hidden = !open;
+  accountButton.setAttribute("aria-expanded", String(open));
+}
+
+function openAccountDialog(dialog) {
+  accountButton.focus();
+  setAccountMenu(false);
+  dialog.showModal();
+}
+
+accountButton.addEventListener("click", () => setAccountMenu(accountMenu.hidden));
+accountControl.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || accountMenu.hidden) return;
+  event.stopPropagation();
+  accountButton.focus();
+  setAccountMenu(false);
 });
-byId("account-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const name = byId("profile-name").value.trim() || "Гость";
-  try {
-    localStorage.setItem("insurance-chat-profile", name);
-  } catch {
-    // The current session still reflects the name.
-  }
-  showProfile(name);
-  accountDialog.close();
+accountControl.addEventListener("focusout", event => {
+  if (event.relatedTarget && !accountControl.contains(event.relatedTarget)) setAccountMenu(false);
+});
+document.addEventListener("pointerdown", event => {
+  if (!accountControl.contains(event.target)) setAccountMenu(false);
 });
 
-function openDocument(chat, source = {}) {
+byId("open-account").addEventListener("click", () => openAccountDialog(accountDialog));
+byId("open-settings").addEventListener("click", () => openAccountDialog(byId("settings-dialog")));
+byId("logout").addEventListener("click", async () => {
+  await saveQueue;
+  try {
+    await api("/api/logout", {});
+    notifySessionChange();
+    location.reload();
+  } catch (error) { showStorageNotice(error.message); }
+});
+byId("auth-dialog").addEventListener("cancel", event => event.preventDefault());
+let registering = false;
+byId("auth-switch").addEventListener("click", () => {
+  registering = !registering;
+  byId("auth-title").textContent = registering ? "Регистрация" : "Вход";
+  byId("auth-submit").textContent = registering ? "Создать аккаунт" : "Войти";
+  byId("auth-switch").textContent = registering ? "Уже есть аккаунт? Войти" : "Нет аккаунта? Зарегистрироваться";
+  byId("auth-password").autocomplete = registering ? "new-password" : "current-password";
+  byId("auth-error").textContent = "";
+});
+byId("auth-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = byId("auth-submit");
+  button.disabled = true;
+  try {
+    await api(registering ? "/api/register" : "/api/login", { login: byId("auth-login").value, password: byId("auth-password").value });
+    notifySessionChange();
+    location.reload();
+  } catch (error) { byId("auth-error").textContent = error.message; }
+  finally { button.disabled = false; }
+});
+
+function openDocument(chat, source = {}, quote = "") {
+  if (source.pdf_url) {
+    const url = new URL(source.pdf_url, location.origin);
+    if (url.origin === "https://raw.githubusercontent.com" && url.pathname.endsWith(".pdf")) {
+      if (Number.isInteger(source.page)) url.hash = "page=" + source.page;
+      window.open(url.href, "_blank", "noopener,noreferrer");
+    }
+    return;
+  }
   const rules = source.document_kind === "rules" ? chat.rulesDocuments?.[source.document_id] : null;
   const file = source.document_kind === "rules" ? rules?.file : chat.file;
-  if (!file) return;
+  if (!file || file.type !== "application/pdf") return;
   const filename = source.source_file ?? rules?.name ?? chat.fileName ?? chat.name;
   previewUrl = URL.createObjectURL(file);
   const view = create("iframe");
   view.src = Number.isInteger(source.page) ? previewUrl + "#page=" + source.page : previewUrl;
   view.title = "Предпросмотр PDF";
+  view.referrerPolicy = "no-referrer";
   const download = create("a", "Скачать PDF");
   download.href = previewUrl;
   download.download = filename;
   byId("document-title").textContent = filename;
-  documentPreview.replaceChildren(view, download);
+  const remove = create("button", "Удалить PDF из чата", "dialog-submit");
+  remove.type = "button";
+  remove.disabled = activeRequests.has(chat.id) || rulesUploads.has(chat.id);
+  remove.addEventListener("click", () => {
+    if (activeRequests.has(chat.id) || rulesUploads.has(chat.id)) return;
+    if (!window.confirm(`Удалить «${filename}» из чата? Переписка сохранится.`)) return;
+    if (byId("policy-profile")?.open) byId("policy-profile").close();
+    delete chat.policyProfile;
+    if (rules) {
+      delete chat.rulesDocuments[source.document_id];
+      if (chat.activeRulesId === source.document_id) delete chat.activeRulesId;
+    } else {
+      delete chat.file;
+      delete chat.fileName;
+    }
+    for (const message of chat.messages ?? []) {
+      if (!message.citations) continue;
+      message.citations = message.citations.filter(({ source: citation }) => rules
+        ? citation.document_kind !== "rules" || citation.document_id !== source.document_id
+        : citation.document_kind === "rules");
+    }
+    delete chat.pendingAnalysis;
+    delete chat.retryAnalysis;
+    delete chat.needsRules;
+    void save("policies", chat);
+    documentDialog.close();
+    if (currentChat?.id === chat.id) {
+      rulesFileNotice.hidden = true;
+      updateChatHeader();
+      renderChat();
+      renderFolders();
+      (chat.file ? activeButton : chat.category === generalFolder && connectedMode ? question : dropzone).focus();
+    }
+  });
+  documentPreview.replaceChildren(view, download, remove);
   documentDialog.showModal();
+  if (quote) showCitationText(view, file, filename, source.page, quote);
 }
 
 activeButton.addEventListener("click", () => {
@@ -747,6 +1011,6 @@ for (const button of document.querySelectorAll(".dialog-close")) {
   });
 }
 
-showProfile(profileName());
+showProfile("Гость");
 activate(null);
 workspaceReady = restoreWorkspace();

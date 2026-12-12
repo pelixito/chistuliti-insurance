@@ -1,0 +1,68 @@
+.bubble.event-report {
+  width: min(100%, 680px);
+  max-width: 100%;
+  padding: clamp(14px, 3vw, 24px);
+  background: var(--canvas);
+  white-space: normal;
+}
+:is(.event-report, .report-print) :is(h3, h4, p) { margin: 0 0 10px; }
+:is(.event-report, .report-print) h3 { font-size: 1.2em; line-height: 1.3; }
+.report-incident { padding-inline-start: 12px; border-inline-start: 2px solid var(--control-border); }
+.report-note { color: var(--muted); font-size: .875em; }
+.report-amounts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 14px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface-tint);
+  font-variant-numeric: tabular-nums;
+}
+.report-amounts dd { text-align: right; font-weight: 600; margin: 0; }
+.report-checklist { min-width: 0; padding: 0; margin: 18px 0; border: 0; }
+.report-checklist legend { padding: 0; margin-bottom: 5px; font-weight: 650; }
+.report-checklist label { display: flex; gap: 10px; padding-block: 5px; align-items: baseline; cursor: pointer; }
+.report-checklist input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.report-checklist input:checked + span { color: var(--muted); text-decoration: line-through; }
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.report-actions button {
+  padding: 9px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 9px;
+  font-size: .9em;
+  color: var(--accent-dark);
+  background: var(--control-surface);
+}
+.report-actions button:enabled:hover { background: var(--control-hover); }
+.report-actions button:disabled { opacity: .6; cursor: default; }
+.report-actions .report-note { flex-basis: 100%; }
+.report-actions .report-note:empty { position: absolute; }
+.report-actions textarea {
+  width: 100%;
+  min-height: 9em;
+  padding: 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 9px;
+  color: inherit;
+  background: var(--control-surface);
+  font: inherit;
+  resize: vertical;
+}
+.report-print { display: none; }
+@media print {
+  body:has(> .report-print) > :not(.report-print) { display: none !important; }
+  body:has(> .report-print) { background: white; height: auto; overflow: visible; }
+  .report-print {
+    display: block;
+    color: black;
+    --muted: #333;
+    --accent-dark: #222;
+    --surface-tint: white;
+    font-size: 11pt;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .report-print .citation-list { display: block; }
+  .report-print :is(.report-amounts, .report-checklist, li) { break-inside: avoid; }
+  .report-print .citation-source { text-decoration: none; }
+}

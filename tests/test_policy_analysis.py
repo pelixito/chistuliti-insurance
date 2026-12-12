@@ -19,12 +19,15 @@ class Model:
 
     def invoke(self, messages):
         content = messages[-1].content
-        if not content.startswith("{"):
+        if "черновик" in messages[0].content:
+            answer = {"approved": True}
+        elif not content.startswith("{"):
             answer = {"event_id": self.event_id}
         elif "required_clause_indices" in (data := json.loads(content)):
             answer = {
                 "facts": [
-                    {"clause_index": index, "status": self.assessments[index], "fact": "Оценка условия."}
+                    {"clause_index": index, "status": self.assessments[index], "fact": "Оценка условия.",
+                     "evidence": data["facts"].splitlines()[0]}
                     for index in data["required_clause_indices"]
                 ],
                 "reason": "Оценка завершена.",

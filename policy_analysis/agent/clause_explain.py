@@ -3,7 +3,7 @@
 import json
 import re
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 
 
 INSTRUCTIONS = """Объясни одно условие страхования простыми русскими словами.

@@ -5,7 +5,8 @@
     "insurer": "Ингосстрах",
     "insurance_type": "kasko",
     "kind": "rules",
-    "edition": "2025-05-13"
+    "edition": "2025-05-13",
+    "sha256": "c774c69573e3945b995e805397e4fa8e4f317e707add4aa164a6f6a5c522c2d5"
   },
   "osago-cbr-837-p-2024-04-01": {
     "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/4a3384ee8c02312eadf5f5071ea523325ccc0bb6/osago/cbr-837-p-2024-04-01.pdf",
@@ -13,7 +14,8 @@
     "insurer": "Банк России",
     "insurance_type": "osago",
     "kind": "rules",
-    "edition": "2024-04-01"
+    "edition": "2024-04-01",
+    "sha256": "05e7b215e812849f383ffa87952a4e26cbecbeaaba3b8cb94d659df20997692d"
   },
   "dms-sogaz-life-2019-11-01": {
     "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/4a3384ee8c02312eadf5f5071ea523325ccc0bb6/dms/sogaz-life-dms-rules.pdf",
@@ -21,6 +23,7 @@
     "insurer": "СОГАЗ-ЖИЗНЬ",
     "insurance_type": "dms",
     "kind": "rules",
-    "edition": "2019-11-01"
+    "edition": "2019-11-01",
+    "sha256": "7d49160dcc354462a2e8199f40d6298522cd2f03d5ab2b02a36da4eacaa9a4fc"
   }
 }
