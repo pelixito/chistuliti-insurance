@@ -11,7 +11,8 @@ from gigachat.exceptions import RateLimitError, ResponseError
 from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 from pydantic import ValidationError
 
-from policy_analysis.agent.verdict_agent import clarification_question, run_agent
+from policy_analysis.agent.context import definition
+from policy_analysis.agent.verdict_agent import TRUSTED_QUESTIONS, clarification_question, run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
 from policy_analysis.document_questions import answer_document_question
@@ -223,6 +224,19 @@ def analyze(payload, model_factory):
             return {"status": "error", "verdict": None, "retryable": True,
                     "message": "Не удалось составить карточку полиса. Повторите проверку."}
     facts = conversation_facts(payload)
+    if event_id and payload.get("clarifications") and payload.get("mode") not in ("general", "scenario_set"):
+        # Validate the full history above, including the length of side questions.
+        turns = payload["clarifications"]
+        last = turns[-1]
+        explanation = definition(last["answer"])
+        if explanation and last["question"].strip() in TRUSTED_QUESTIONS:
+            return {"status": "answered", "verdict": None, "event_id": event_id,
+                    "message": explanation + " Вернёмся к вашему случаю.",
+                    "question": last["question"].strip()}
+        relevant = [turn for turn in turns if not definition(turn["answer"])]
+        if len(relevant) != len(turns):
+            payload = {**payload, "clarifications": relevant}
+            facts = conversation_facts(payload)
     if payload.get("mode") == "scenario_set":
         policy = read_uploaded_policy(payload)
         model = WebModel(model_factory(), timeout=35, budget=75)

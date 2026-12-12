@@ -6,7 +6,8 @@ from datetime import date
 
 from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 
-from policy_analysis.retrieval import event_is_stated, user_statements
+from policy_analysis.retrieval import user_statements
+from .context import incident_reported
 from policy_analysis.conditions import DATE_QUESTION, LOSS_QUESTION, read_case_facts
 
 from .clause_explain import validate_clause
@@ -71,6 +72,14 @@ _TOPICS = (
 )
 
 
+KEY_QUESTION = "Что произошло с комплектами ключей от автомобиля?"
+INCIDENT_QUESTION = "Что именно произошло с автомобилем?"
+TRUSTED_QUESTIONS = frozenset((
+    DATE_QUESTION, LOSS_QUESTION, KEY_QUESTION, INCIDENT_QUESTION,
+    *EVENT_QUESTIONS.values(), *(topic[2] for topic in _TOPICS),
+))
+
+
 def _clarify_clause(event_id, candidate, hint):
     text = " ".join([candidate["quote"], *candidate["continuations"]]).replace("\n", " ")
     topics = [topic for topic in _TOPICS if re.search(topic[0], text, re.I)]
@@ -79,7 +88,7 @@ def _clarify_clause(event_id, candidate, hint):
         _, message, question = next((t for t in topics if re.search(t[0], hint, re.I)), topics[0])
         return message, question
     if re.search(r"\b(?:ключ(?:и|ей|а|ом|ами)?\b|брелок)", text, re.I):
-        return "В этом пункте есть условие о ключах автомобиля.", "Что произошло с комплектами ключей от автомобиля?"
+        return "В этом пункте есть условие о ключах автомобиля.", KEY_QUESTION
     return "Чтобы проверить, подходит ли ваш случай под этот пункт, важны детали.", EVENT_QUESTIONS[event_id]
 
 
@@ -257,9 +266,9 @@ def resolve_assessments(clauses, assessments, case_facts, ask_questions):
 def run_agent(event_id, facts, clauses, model, *, required_facts=None, ask_questions=False, case_facts=None):
     """Проверить применимость пунктов и вынести вердикт по проверенным данным."""
     validate_agent_input(event_id, facts, clauses)
-    if not event_is_stated(event_id, facts):
+    if not incident_reported(event_id, facts):
         result = insufficient("В описании не подтверждено, какое событие произошло.",
-                              "Что именно произошло с автомобилем?" if ask_questions else None)
+                              INCIDENT_QUESTION if ask_questions else None)
         return _avoid_repeat(result, facts)
     if len(clauses) > 40 or sum(len(c["quote"]) + sum(len(q["quote"]) for q in c.get("supporting_quotes", []))
                                for c in clauses) > 16_000:
