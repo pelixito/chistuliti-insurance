@@ -27,7 +27,7 @@ _REGISTRY = TypeAdapter(dict[NonBlankText, RegisteredDocument])
 _EDITION = re.compile(r"\bредакци[яию]\s+(?:№\s*)?(\d+(?:\.\d+)*)\b", re.IGNORECASE)
 _RULES_REFERENCE = re.compile(
     r"\b(?:применяются\s+правила|в\s+соответствии\s+с\s+правилами|согласно\s+правилам"
-    r"|правил(?:а|ами|ам)?\s+редакции)\b",
+    r"|правил(?:а|ами|ам)?\s+(?:страхования\s+)?редакции|частью\s+договора\s+являются\s+правила)\b",
     re.IGNORECASE,
 )
 _RULES_TITLE = re.compile(r"(?m)^[ \t]*(?:(?:учебные|общие|типовые)\s+)?правила\b", re.IGNORECASE)
@@ -51,8 +51,18 @@ def rule_reference(policy: Policy) -> tuple[bool, str | None]:
     return bool(references), next(iter(editions)) if len(editions) == 1 else None
 
 
-def matches_rule_edition(rules: Policy, edition: str) -> bool:
+def matches_rule_edition(rules: Policy, edition: str, policy: Policy | None = None) -> bool:
     if rules.document_id in _PILOT_RULES:
         return _PILOT_RULES[rules.document_id] == edition
     title = rules.pages[0].text[:1000]
+    products = set(re.findall(r"\b(?:каско|осаго|дмс)\b", title.casefold()))
+    if policy is not None:
+        heading = policy.pages[0].text[:1000]
+        expected = set(re.findall(r"\b(?:каско|осаго|дмс)\b", heading.casefold())) or {"каско"}
+        if products and not products & expected:
+            return False
+        insurer = r"(?im)^\s*страховщик\s*:\s*([^\n]+)"
+        left, right = re.search(insurer, heading), re.search(insurer, title)
+        if left and right and left[1].strip().casefold() != right[1].strip().casefold():
+            return False
     return bool(_RULES_TITLE.search(title) and set(_EDITION.findall(title)) == {edition})

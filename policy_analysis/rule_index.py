@@ -1,4 +1,4 @@
-"""Локальный индекс ChromaDB для правил и полисов."""
+"""Локальный индекс для правил и полисов."""
 
 import argparse
 import json
@@ -6,6 +6,8 @@ import os
 import re
 from hashlib import sha256
 from inspect import getsource
+from heapq import nsmallest
+from struct import Struct
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -13,17 +15,10 @@ from . import semantic_features
 from .registry import load_document, load_registry
 from .semantic_features import embed
 
-_INDEX_VERSION = 1
+_INDEX_VERSION = 2
+_VECTOR = Struct("<512f")
 _SNAPSHOT_FILE = "active-corpus.json"
 _EMBEDDING_FINGERPRINT = sha256(getsource(semantic_features).encode("utf-8")).hexdigest()
-
-
-def _client(directory: Path):
-    try:
-        import chromadb
-    except ImportError as error:
-        raise ValueError("Для индекса установите проект с дополнением .[search].") from error
-    return chromadb.PersistentClient(path=str(directory))
 
 
 def build_index(registry_path: Path, directory: Path) -> dict:
@@ -68,21 +63,18 @@ def build_index(registry_path: Path, directory: Path) -> dict:
     build_input = [fingerprint, records, _EMBEDDING_FINGERPRINT]
     digest = sha256(json.dumps(build_input, sort_keys=True).encode("utf-8")).hexdigest()[:24]
     collection_name = f"insurance-v{_INDEX_VERSION}-{digest}"
-    with _client(directory) as client:
-        collection = client.get_or_create_collection(
-            name=collection_name, embedding_function=None,
-            configuration={"hnsw": {"space": "cosine"}},
-        )
-        if collection.count() != len(records):
-            for start in range(0, len(records), 128):
-                batch = records[start:start + 128]
-                ids, texts, metadata = zip(*batch)
-                collection.upsert(
-                    ids=list(ids), documents=list(texts), metadatas=list(metadata),
-                    embeddings=[embed(text) for text in texts],
-                )
-            if collection.count() != len(records):
-                raise ValueError("ChromaDB записала не все фрагменты.")
+    directory.mkdir(parents=True, exist_ok=True)
+    records_file = directory / (collection_name + ".jsonl")
+    with NamedTemporaryFile("w", encoding="utf-8", dir=directory, delete=False) as temp:
+        temp_path = Path(temp.name)
+        try:
+            for _, passage, metadata in records:
+                vector = _VECTOR.pack(*embed(passage)).hex()
+                temp.write(json.dumps([passage, metadata, vector], ensure_ascii=False) + "\n")
+            temp.flush()
+            os.replace(temp_path, records_file)
+        finally:
+            temp_path.unlink(missing_ok=True)
 
     snapshot = {
         "collection": collection_name, "documents": len(documents), "fragments": len(records),
@@ -115,34 +107,33 @@ def semantic_search(
         raise ValueError("Индекс не найден. Сначала выполните команду build.") from error
     if snapshot.get("embedding_fingerprint") != _EMBEDDING_FINGERPRINT:
         raise ValueError("Векторизация изменилась. Пересоберите индекс командой build.")
-    filters = []
-    if insurance_type is not None:
-        filters.append({"insurance_type": insurance_type})
-    if document_kind is not None:
-        filters.append({"kind": document_kind})
-    if registry_ids is not None:
-        filters.append({"registry_id": {"$in": registry_ids}})
-    where = {"$and": filters} if len(filters) > 1 else next(iter(filters), None)
-    with _client(directory) as client:
-        collection = client.get_collection(name=snapshot["collection"], embedding_function=None)
-        result = collection.query(
-            query_embeddings=[embed(query)], n_results=min(limit, collection.count()),
-            where=where, include=["documents", "metadatas", "distances"],
-        )
-    return [
-        {
-            "text": text,
-            "source": {"clause_number": None, "source_url": None, **source},
-            "distance": distance,
-        }
-        for text, source, distance in zip(
-            result["documents"][0], result["metadatas"][0], result["distances"][0]
-        )
-    ]
+    collection = snapshot.get("collection", "")
+    if not isinstance(collection, str) or not re.fullmatch(r"insurance-v2-[0-9a-f]{24}", collection):
+        raise ValueError("Формат индекса изменился. Пересоберите индекс командой build.")
+    query_vector = embed(query)
+    registry_filter = set(registry_ids) if registry_ids is not None else None
+
+    def candidates():
+        with (directory / (collection + ".jsonl")).open(encoding="utf-8") as file:
+            for line in file:
+                passage, source, packed = json.loads(line)
+                if insurance_type is not None and source["insurance_type"] != insurance_type:
+                    continue
+                if document_kind is not None and source["kind"] != document_kind:
+                    continue
+                if registry_filter is not None and source["registry_id"] not in registry_filter:
+                    continue
+                vector = _VECTOR.unpack(bytes.fromhex(packed))
+                similarity = sum(left * right for left, right in zip(query_vector, vector))
+                if similarity >= 0.12:
+                    yield {"text": passage, "source": {"clause_number": None, "source_url": None, **source},
+                           "distance": max(0.0, 1 - similarity)}
+
+    return nsmallest(limit, candidates(), key=lambda item: item["distance"])
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Индекс документов и поиск в ChromaDB.")
+    parser = argparse.ArgumentParser(description="Локальный индекс документов и поиск.")
     commands = parser.add_subparsers(dest="command", required=True)
     build = commands.add_parser("build")
     build.add_argument("registry", type=Path)

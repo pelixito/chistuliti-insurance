@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#154a36">
   <meta name="description" content="Чат для разбора страховых полисов">
-  <title>Мои полисы · Страховой разбор</title>
-  <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css">
-  <script src="app.js?v=8" defer></script>
+  <title>Мои полисы · Обломис</title>
+  <link rel="icon" href="assets/brand.svg?v=3" type="image/svg+xml">
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="styles.css?v=3">
+  <script src="app.js?v=19" defer></script>
   <script src="rules.js" defer></script>
 </head>
 <body>
@@ -27,22 +28,41 @@
     <symbol id="send-icon" viewBox="0 0 24 24"><path d="m21 3-6.2 18-3.6-8.2L3 9.2 21 3Zm0 0-9.8 9.8"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.25"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><path d="M4 6h3m4 0h9M4 12h10m4 0h2M4 18h4m4 0h8M9 4v4m7 2v4m-6 2v4"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.2 15.1A8.6 8.6 0 0 1 8.9 3.8 8.7 8.7 0 1 0 20.2 15.1Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></symbol>
   </svg>
 
   <div class="layout" id="layout">
     <button class="scrim" id="scrim" type="button" aria-label="Закрыть боковую панель" hidden></button>
     <header class="masthead">
-      <a class="brand" href="index.html" aria-label="Страховой разбор — на главную">
-        <img class="brand-mark" src="assets/brand.svg" width="40" height="40" alt="">
-        <span>Страховой разбор</span>
+      <a class="brand" href="index.html" aria-label="Обломис — на главную">
+        <img class="brand-mark" src="assets/brand.svg?v=3" width="40" height="40" alt="">
+        <span>Обломис</span>
       </a>
       <div class="masthead-actions">
         <button class="icon-button open-sidebar" id="open-sidebar" type="button" aria-label="Открыть боковую панель" aria-controls="sidebar"><svg><use href="#panel"/></svg></button>
         <button class="new-chat" id="new-chat" type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#edit"/></svg><span>Новый чат</span></button>
-        <button class="account" id="account" type="button" aria-haspopup="dialog">
-          <span class="avatar" id="avatar" aria-hidden="true">Г</span>
-          <strong id="account-name">Гость</strong>
-        </button>
+        <div class="account-control">
+          <button class="account" id="account" type="button" aria-label="Гость — меню аккаунта" aria-expanded="false" aria-controls="account-menu">
+            <span class="avatar" id="avatar" aria-hidden="true">Г</span>
+            <strong id="account-name">Гость</strong>
+            <svg class="account-chevron" aria-hidden="true"><use href="#chevron"/></svg>
+          </button>
+          <div class="account-menu" id="account-menu" role="group" aria-label="Действия аккаунта" hidden>
+            <button type="button" id="open-account" aria-haspopup="dialog">
+              <svg aria-hidden="true"><use href="#person"/></svg><span>Аккаунт</span>
+            </button>
+            <button type="button" id="open-settings" aria-haspopup="dialog">
+              <svg aria-hidden="true"><use href="#settings"/></svg><span>Настройки</span>
+            </button>
+            <button type="button" id="theme-toggle" aria-labelledby="theme-toggle-label" aria-describedby="theme-value" aria-pressed="false">
+              <svg class="moon-icon" aria-hidden="true"><use href="#moon"/></svg><svg class="sun-icon" aria-hidden="true"><use href="#sun"/></svg>
+              <span id="theme-toggle-label">Сменить тему</span><span class="theme-value" id="theme-value">Светлая</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
     <aside class="sidebar" id="sidebar" aria-label="Боковая панель">
@@ -61,24 +81,25 @@
       <header class="topbar">
         <div class="topbar-title">
           <span id="chat-title">Новый чат</span>
-          <button class="icon-button" id="rename-chat" type="button" aria-label="Переименовать чат" title="Переименовать чат" aria-haspopup="dialog" hidden><svg><use href="#edit"/></svg></button>
+          <button class="icon-button" id="rename-chat" type="button" aria-label="Переименовать чат" title="Переименовать чат" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="#edit"/></svg></button>
+          <button class="icon-button" id="delete-chat" type="button" aria-label="Удалить чат" title="Удалить чат" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>
         <button class="active-document" id="active-document" type="button" hidden><svg><use href="#file"/></svg><span id="active-name"></span></button>
       </header>
 
       <div class="chat-scroll" id="chat-scroll">
         <section class="welcome content-width" id="welcome" aria-labelledby="welcome-title">
-          <h1 id="welcome-title">Страховой полис<br><em>простыми словами</em></h1>
-          <p class="welcome-copy">Добавьте свой PDF, чтобы открыть полис или проверить страховое событие.</p>
-          <div class="start-cards">
+          <div class="welcome-intro">
+            <h1 id="welcome-title">Разбор страхового полиса</h1>
+            <p class="welcome-copy">Узнайте, что покрывает полис, какие есть исключения и на какие пункты договора можно сослаться.</p>
             <button class="start-card" id="choose-file" type="button" aria-describedby="upload-hint">
-              <img class="card-art" src="assets/policy-desk.webp" width="1100" height="733" alt="" draggable="false">
-              <span class="card-title">Загрузить свой полис</span>
-              <span class="card-caption" id="upload-hint">Выберите или перетащите PDF до 25 МБ</span>
+              <svg aria-hidden="true"><use href="#file"/></svg>
+              Загрузить полис
             </button>
+            <p class="card-caption" id="upload-hint">PDF до 25 МБ · можно перетащить на кнопку</p>
+            <p class="file-error" id="file-error" role="alert" hidden></p>
           </div>
-          <p class="file-error" id="file-error" role="alert" hidden></p>
-          <a class="draft-entry" href="draft.html">Составить или проверить черновик</a>
+          <img class="card-art" src="assets/policy-desk.webp" width="1100" height="733" alt="" draggable="false">
         </section>
 
         <section class="conversation content-width" id="conversation" aria-label="Переписка" hidden>
@@ -89,16 +110,27 @@
       <footer class="chat-footer">
         <div class="content-width">
           <div class="analysis-actions" id="analysis-actions" hidden>
+            <button type="button" id="simulate-incidents" hidden>Симулировать происшествия</button>
             <button type="button" id="attach-policy-rules">Приложить PDF правил</button>
             <button type="button" id="retry-analysis" hidden>Повторить проверку</button>
             <button type="button" id="new-analysis" hidden>Начать новый случай</button>
           </div>
+          <div class="analysis-actions" id="rules-documents" aria-label="Приложенные правила" hidden></div>
           <p class="storage-notice" id="rules-file-notice" role="status" hidden></p>
+          <div class="question-suggestions" id="question-suggestions" aria-label="Примеры вопросов" hidden>
+            <button type="button">Какие риски покрывает полис?</button>
+            <button type="button">Какие есть исключения?</button>
+            <button type="button">Какая франшиза указана в полисе?</button>
+          </div>
           <form class="composer" id="composer" hidden>
             <textarea id="question" rows="1" maxlength="4000" placeholder="Опишите, что произошло…" aria-label="Описание события" required></textarea>
             <button class="send-button" id="send" type="submit" aria-label="Отправить вопрос"><svg><use href="#send-icon"/></svg></button>
           </form>
-          <p class="privacy"><svg><use href="#lock"/></svg><span id="privacy-text">Файлы хранятся в браузере.</span></p>
+          <div class="local-chat-entry" id="local-chat-entry" hidden>
+            <a href="http://127.0.0.1:8765/workspace.html" target="_blank" rel="noopener">Открыть чат с документом</a>
+            <p>Чат работает через локальный сервер. Добавьте PDF на странице приложения, чтобы задать вопрос.</p>
+          </div>
+          <p class="privacy"><svg><use href="#lock"/></svg><span id="privacy-text">Файлы хранятся в аккаунте на локальном сервере.</span></p>
           <p class="storage-notice" id="storage-notice" role="status" hidden></p>
         </div>
       </footer>
@@ -133,12 +165,35 @@
     </form>
   </dialog>
 
+  <dialog id="auth-dialog" aria-labelledby="auth-title">
+    <form id="auth-form">
+      <h2 id="auth-title">Вход</h2>
+      <label for="auth-login">Логин</label>
+      <input id="auth-login" minlength="3" maxlength="45" autocomplete="username" required autofocus>
+      <label for="auth-password">Пароль</label>
+      <input id="auth-password" type="password" minlength="8" maxlength="256" autocomplete="current-password" required>
+      <p id="auth-error" role="alert"></p>
+      <button class="primary dialog-submit" id="auth-submit" type="submit">Войти</button>
+      <button class="dialog-submit" id="auth-switch" type="button">Нет аккаунта? Зарегистрироваться</button>
+    </form>
+  </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">
-    <form id="account-form">
-      <div class="dialog-heading"><h2 id="account-title">Личный кабинет</h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
-      <label for="profile-name">Имя в прототипе</label>
-      <input id="profile-name" maxlength="45" autocomplete="name" placeholder="Гость">
-      <button class="primary dialog-submit" type="submit">Сохранить</button>
+    <div class="dialog-heading"><h2 id="account-title">Личный кабинет</h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
+    <p>Ваши чаты и документы сохраняются в аккаунте на этом компьютере.</p>
+    <button class="primary dialog-submit" id="logout" type="button">Выйти</button>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog">
+      <div class="dialog-heading"><h2 id="settings-title">Настройки</h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
+      <label for="theme-preference">Тема сайта</label>
+      <select id="theme-preference" aria-describedby="theme-hint" autofocus>
+        <option value="light">Светлая</option>
+        <option value="dark">Тёмная</option>
+        <option value="system">Как в системе</option>
+      </select>
+      <p class="settings-hint" id="theme-hint">Тема применяется ко всем страницам сайта и сохраняется в этом браузере.</p>
+      <button class="primary dialog-submit" type="submit">Готово</button>
     </form>
   </dialog>
 
@@ -165,7 +220,7 @@
       <button type="submit" class="primary dialog-submit">Найти</button>
     </form>
     <p id="rules-status" role="status" hidden></p>
-    <ol id="rules-results" class="rules-results" hidden></ol>
+    <ol id="rules-results" class="rules-results" role="list" hidden></ol>
   </dialog>
 </body>
 </html>

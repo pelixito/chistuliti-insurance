@@ -23,7 +23,7 @@ _EVENT_DATE = re.compile(
 )
 _LOSS = re.compile(
     rf"\b(?:ущерб(?:\s+составил)?|(?:сумма|размер)\s+ущерба|стоимость\s+ремонта)"
-    rf"\s*[:—–-]?\s*({_AMOUNT})\s*{_RUBLES}(?!\s*(?:или|либо|,?\s*а\s+))",
+    rf"\s*[:—–-]?\s*({_AMOUNT})\s*{_RUBLES}(?![.]?\s*(?:или|либо|,?\s*а\s+))",
     re.IGNORECASE,
 )
 _DATE_ANSWER = re.compile(_DATE)
