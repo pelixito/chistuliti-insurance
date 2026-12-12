@@ -1,6 +1,7 @@
 """Оценка применимости условий и формирование вердикта."""
 
 import json
+import re
 from datetime import date
 
 from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
@@ -29,16 +30,65 @@ refuted означает, что факты исключают применен�
 
 
 EVENT_QUESTIONS = {
-    "accident": "Как произошло ДТП и с чем столкнулся автомобиль?",
-    "fallen_tree": "Что упало на автомобиль и какие повреждения остались?",
+    "hail": "Какие повреждения вы заметили после града?",
+    "wear": "Как проявилось повреждение детали — постепенно или после конкретного события?",
+    "theft": "При каких обстоятельствах вы обнаружили пропажу автомобиля?",
+    "accident": "С чем столкнулся автомобиль?",
+    "fallen_tree": "Какие повреждения остались после падения дерева или ветки?",
     "parking": "Автомобиль стоял или двигался, когда его повредили на парковке?",
-    "vandalism": "Какие повреждения вы обнаружили и что указывает на умышленные действия?",
-    "fire": "Где началось возгорание и известна ли его причина?",
-    "flood": "Как вода попала в автомобиль и двигался ли он в этот момент?",
-    "glass": "Какое стекло пострадало, по какой причине и есть ли другие повреждения?",
-    "animal": "С каким животным произошло столкновение и как оно произошло?",
-    "unknown_party": "Что повреждено и что известно о действиях другого лица?",
+    "vandalism": "Что указывает на то, что автомобиль повредили намеренно?",
+    "fire": "Что известно о причине возгорания?",
+    "flood": "Как вода попала в автомобиль?",
+    "glass": "Что стало причиной повреждения стекла?",
+    "animal": "Как произошло столкновение с животным?",
+    "unknown_party": "Что известно о том, как именно повредили автомобиль?",
 }
+
+
+# Модель подсказывает тему, но текст вопроса всегда задаёт программа.
+_TOPICS = (
+    (r"\bобоюдн", "Для проверки этого пункта важно, как распределили вину за ДТП.",
+     "Установили ли обоюдную вину участников ДТП?"),
+    (r"\b(?:виновни|виновн|неустановленн\w*\s+лиц)", "По этому пункту важно, установлен ли виновник.",
+     "Удалось установить виновника происшествия?"),
+    (r"^(?=.*\bпереда\w*)(?=.*\bстраховщик\w*)(?=.*\bключ(?:и|ей|а|ами)?\b)",
+     "В договоре есть условие о передаче ключей страховщику.",
+     "Все комплекты ключей передали страховщику?"),
+    (r"^(?=.*\b(?:остал|остав|наход)\w*)(?=.*\bв\s+(?:автомобиле|машине|салоне|ТС)\b)(?=.*\bключ(?:и|ей|а)?\b)",
+     "По этому пункту важно, где находились ключи в момент происшествия.",
+     "В тот момент в машине оставались ключи?"),
+    (r"\bсоревнован", "В договоре отдельно оговорены соревнования.",
+     "Машина участвовала в соревнованиях в момент происшествия?"),
+    (r"\b(?:уведом|извести[лт]|извещ)", "Нужно проверить условие об уведомлении страховщика.",
+     "Через какое время после события вы сообщили о нём страховщику, если уже обращались?"),
+    (r"\b(?:допущенн\w*\s+к\s+управлению|допуск\w*\s+к\s+управлению)",
+     "В пункте есть условие о допуске к управлению.",
+     "Водитель был допущен к управлению по этому полису?"),
+    (r"\b(?:такси\b|таксомотор)", "В договоре отдельно оговорено использование машины в такси.",
+     "На момент события автомобиль использовался как такси?"),
+    (r"\b(?:опьянен|нетрезв)", "Для проверки пункта важно состояние водителя.",
+     "Было ли установлено опьянение водителя?"),
+)
+
+
+def _clarify_clause(event_id, candidate, hint):
+    text = " ".join([candidate["quote"], *candidate["continuations"]]).replace("\n", " ")
+    topics = [topic for topic in _TOPICS if re.search(topic[0], text, re.I)]
+    if topics:
+        hint = clarification_question(hint) or ""
+        _, message, question = next((t for t in topics if re.search(t[0], hint, re.I)), topics[0])
+        return message, question
+    if re.search(r"\b(?:ключ(?:и|ей|а|ом|ами)?\b|брелок)", text, re.I):
+        return "В этом пункте есть условие о ключах автомобиля.", "Что произошло с комплектами ключей от автомобиля?"
+    return "Чтобы проверить, подходит ли ваш случай под этот пункт, важны детали.", EVENT_QUESTIONS[event_id]
+
+
+def _avoid_repeat(result, facts):
+    question = result.get("question")
+    if question and f"Уточнение. Вопрос: {question}\nОтвет пользователя: " in facts:
+        result.pop("question")
+        result["message"] += " Пока этот факт не удалось уточнить, вывод о выплате был бы ненадёжным."
+    return result
 
 
 def clarification_question(value):
@@ -79,7 +129,8 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
          "continuations": [item["quote"] for item in clause.get("supporting_quotes", [])]}
         for index, clause in enumerate(clauses) if clause["kind"] in ("coverage", "exclusion")
     ]
-    indices = [clause["index"] for clause in candidates]
+    by_index = {clause["index"]: clause for clause in candidates}
+    indices = list(by_index)
     data = {"event_id": event_id, "facts": facts, "required_clause_indices": indices, "clauses": candidates}
     if required_facts is not None:
         data["required_facts"] = required_facts
@@ -110,21 +161,20 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
             status = "unknown"
         question = None
         if status == "unknown":
-            question = EVENT_QUESTIONS.get(event_id, "Какие обстоятельства из приведённого условия подтверждены?")
-            if f"Уточнение. Вопрос: {question}\n" in facts:
-                question = None
+            fact, question = _clarify_clause(event_id, by_index[index], entry.get("question"))
         assessments[index] = {
             "status": status,
             "evidence": evidence if status != "unknown" else None,
-            "fact": fact.strip()[:500] if status != "unknown" else "Не удалось подтвердить применимость условия.",
+            "fact": fact.strip()[:500],
             "question": question,
         }
     if assessments.keys() != expected:
         raise ValueError("Оценка нужна для каждого условия")
     resolved = {index: item for index, item in assessments.items() if item["status"] != "unknown"}
     if resolved and not verify_model_answer(model, facts, resolved, passages=candidates, scope="verdict"):
-        return {index: {"status": "unknown", "fact": "Оценка применимости условия не подтверждена.",
-                        "question": "Какие обстоятельства происшествия можете подтвердить?"}
+        return {index: {"status": "unknown", "fact": "Не удалось подтвердить вывод по пунктам договора. "
+                        "Проверьте условия покрытия и исключения перед обращением за выплатой.",
+                        "question": None}
                 for index in assessments}
     return assessments
 
@@ -208,8 +258,9 @@ def run_agent(event_id, facts, clauses, model, *, required_facts=None, ask_quest
     """Проверить применимость пунктов и вынести вердикт по проверенным данным."""
     validate_agent_input(event_id, facts, clauses)
     if not event_is_stated(event_id, facts):
-        return insufficient("В описании не подтверждено, какое событие произошло.",
-                            "Что именно произошло с автомобилем?" if ask_questions else None)
+        result = insufficient("В описании не подтверждено, какое событие произошло.",
+                              "Что именно произошло с автомобилем?" if ask_questions else None)
+        return _avoid_repeat(result, facts)
     if len(clauses) > 40 or sum(len(c["quote"]) + sum(len(q["quote"]) for q in c.get("supporting_quotes", []))
                                for c in clauses) > 16_000:
         return insufficient("Слишком много потенциально применимых условий для надёжной проверки.")
@@ -236,4 +287,5 @@ def run_agent(event_id, facts, clauses, model, *, required_facts=None, ask_quest
     except Exception:
         return {"status": "error", "verdict": None,
                 "message": "Ошибка запроса проверки условий к модели."}
-    return resolve_assessments(clauses, assessments, case_facts or read_case_facts(facts), ask_questions)
+    result = resolve_assessments(clauses, assessments, case_facts or read_case_facts(facts), ask_questions)
+    return _avoid_repeat(result, facts)
