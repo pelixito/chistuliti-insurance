@@ -48,6 +48,9 @@ _SENTENCE_CONTINUATION = re.compile(
     r"\s*(?:не\s+)?(?:являются|применяются|действуют|составляют|входят|прилагаются)\b", re.I,
 )
 _NEGATED_RULES = re.compile(r"\b(?:не\s+применяются\s+правила|правила\s+страхования\s+не\s+применяются)\b", re.I)
+_SPECIAL_TERMS = re.compile(r"особые\s+условия|стороны\s+согласовали|в\s+отступление\s+от", re.I)
+_OPTION_TERMS = re.compile(r"\bопци\w*\b|дополнительн\w+\s+(?:покрыти|риск|услуг)", re.I)
+_GAP_LABEL = "Пробел покрытия"
 
 
 _BLANK_APPENDIX = re.compile(
@@ -132,7 +135,20 @@ _INSTRUCTIONS = """Составь карточку полиса для срав�
 "citations":[{"index":0,"quote":"непрерывная дословная цитата из text"}]}.
 У каждого поля одно значение, для разных ограничений допустимо повторять категорию.
 Каждая цитата должна подтверждать значение вместе с оговорками. Для index копируй
-индекс фрагмента. Не включай другие ключи и пояснения.
+индекс фрагмента. Не добавляй пояснения вне JSON.
+"""
+_GAP_INSTRUCTIONS = """
+При наличии связанных правил также верни coverage_gaps, отдельный список объектов:
+{"consequence":"какое покрытие и при каком условии ограничено в этом полисе",
+"next_step":"что конкретно проверить или уточнить у страховщика",
+"policy":{"index":0,"quote":"дословная цитата из policy"},
+"rules":{"index":1,"quote":"дословная цитата из rules"}}.
+Добавляй только при явном индивидуальном условии, которое сужает покрытие,
+доступное на определённых условиях по правилам. Например, риск доступен только с опцией,
+и полис прямо указывает, что эта опция не выбрана. Показывай условие с обеих сторон.
+Молчание, неоднозначность и общее описание опции не подтверждают пробел.
+Учитывай особые условия и исключения из ограничения, не прогнозируй исход страхового случая.
+Не повторяй тот же вывод в risks. Consequence и next_step вместе занимают до 350 символов.
 """
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 
@@ -219,7 +235,7 @@ def _document_hints(policy, rules, sources, fragments):
                    "citations": [{"index": index, "quote": fragment.text}]}
 
 
-def _profile_fragments(document, kind, retrieved, labels, product):
+def _profile_fragments(document, kind, retrieved, labels, product, *, audit=False):
     selected = _ranked_fragments(document, " ".join(labels))
     if kind == "policy":
         for index, fragment in enumerate(document.clause_fragments[:2]):
@@ -228,6 +244,11 @@ def _profile_fragments(document, kind, retrieved, labels, product):
     # Повторяющиеся условия могут занять всю основную выдачу. Добавляем до
     # одного пропущенного пункта на тему, сохраняя исходную нумерацию и текст.
     remaining = 4000
+    if kind == "policy" and audit:
+        for index, fragment in enumerate(document.clause_fragments):
+            if index not in selected and len(fragment.text) <= remaining and _SPECIAL_TERMS.search(fragment.text):
+                selected[index] = fragment
+                remaining -= len(fragment.text)
     if kind == "policy":
         for index, fragment in enumerate(document.clause_fragments):
             if len(fragment.text) <= remaining and date_condition(fragment.text):
@@ -247,6 +268,8 @@ def _profile_fragments(document, kind, retrieved, labels, product):
         ))
     elif product == "osago":
         signals = (re.compile("потерпевш", re.I), re.compile("возмещение вреда", re.I)) + signals[2:]
+    if audit:
+        signals = (_OPTION_TERMS,) + signals
     for signal in references + signals:
         for index, fragment in enumerate(document.clause_fragments):
             if index in selected or len(fragment.text) > remaining:
@@ -287,6 +310,48 @@ def _rows(items, labels, sources, fragments, *, personal=False):
     return sorted(rows, key=lambda row: labels.index(row["label"]))
 
 
+def _coverage_gaps(items, sources, fragments):
+    if not isinstance(items, list):
+        return []
+    rows = []
+    seen_pairs = set()
+    seen_consequences = set()
+    for item in items[:30]:
+        if not isinstance(item, dict):
+            continue
+        consequence, next_step = item.get("consequence"), item.get("next_step")
+        if not all(isinstance(part, str) and part.strip() for part in (consequence, next_step)):
+            continue
+        value = f"{consequence.strip()} {next_step.strip()}"
+        if len(value) > 350:
+            continue
+        citations = []
+        for kind in ("policy", "rules"):
+            reference = item.get(kind)
+            if not isinstance(reference, dict):
+                break
+            index = reference.get("index")
+            if type(index) is not int or index not in sources or sources[index][1] != kind:
+                break
+            # The general resolver can relocate a quote. Here only the specified source is eligible.
+            found = _citations(sources, {index: fragments[index]}, [reference])
+            if not found:
+                break
+            citations.extend(found)
+        if len(citations) != 2:
+            continue
+        pair = tuple(" ".join(c["quote"].casefold().split()) for c in citations)
+        claim = " ".join(consequence.casefold().split())
+        if pair in seen_pairs or claim in seen_consequences or _numbers(value) - set().union(*map(_numbers, pair)):
+            continue
+        seen_pairs.add(pair)
+        seen_consequences.add(claim)
+        rows.append({"label": _GAP_LABEL, "value": value, "citations": citations})
+        if len(rows) == 10:
+            break
+    return rows
+
+
 def profile(policy, rules, model):
     """Извлечь карточку и риски за один запрос с отдельной проверкой вывода."""
     if card := non_personal_card(policy):
@@ -296,6 +361,7 @@ def profile(policy, rules, model):
     fragments = {}
     sources = {}
     product = policy_product(policy)
+    audit = rules is not None and product in ("kasko", "osago", "dms")
     field_labels = _MEDICAL_FIELDS if product == "dms" else _FIELDS
     risk_labels = _MEDICAL_RISKS if product == "dms" else _RISKS
     retrieved = {}
@@ -311,7 +377,7 @@ def profile(policy, rules, model):
             continue
         matches = retrieved if kind == "rules" else {}
         labels = field_labels if kind == "policy" else risk_labels
-        selected = _profile_fragments(document, kind, matches, labels, product)
+        selected = _profile_fragments(document, kind, matches, labels, product, audit=audit)
         for original_index, fragment in sorted(selected.items()):
             index = len(fragments)
             fragments[index] = fragment
@@ -325,7 +391,7 @@ def profile(policy, rules, model):
         for index, fragment in fragments.items()
     ]}
     response = model.invoke([
-        SystemMessage(content=_INSTRUCTIONS + GUIDANCE.get(product, "")),
+        SystemMessage(content=_INSTRUCTIONS + (_GAP_INSTRUCTIONS if audit else "") + GUIDANCE.get(product, "")),
         HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
     ])
     try:
@@ -340,7 +406,14 @@ def profile(policy, rules, model):
     if product in ("kasko", "unknown", "mixed"):
         extra = _rows(list(_fault_exclusions(sources, fragments, risks)), risk_labels, sources, fragments)
     hints = _rows(list(_document_hints(policy, rules, sources, fragments)), ("Что уточнить",), sources, fragments)
-    risks = (extra + risks)[:10 - len(hints)] + hints
+    gaps = []
+    if audit:
+        # If a signposted override fell outside the context budget, the comparison is incomplete.
+        policy_passages = {fragment.text for index, fragment in fragments.items() if sources[index][1] == "policy"}
+        if all(fragment.text in policy_passages or not _SPECIAL_TERMS.search(fragment.text)
+               for fragment in policy.clause_fragments):
+            gaps = _coverage_gaps(draft.get("coverage_gaps"), sources, fragments)
+    risks = (gaps + extra + risks)[:10 - len(hints)] + hints
     if not fields and not risks:
         return missing
     review = [{"label": row["label"], "value": row["value"],
@@ -351,7 +424,7 @@ def profile(policy, rules, model):
     cited = {(c["source"]["document_kind"], c["source"]["page"], c["source"]["clause_number"])
              for row in fields + risks for c in row["citations"]}
     check_policy = any(kind == "rules" for kind, _, _ in cited)
-    evidence = [p for p in payload["passages"] if p["index"] in review_indices or (
+    evidence = [p for p in payload["passages"] if gaps or p["index"] in review_indices or (
         check_policy and p["kind"] == "policy") or (
         p["kind"], fragments[p["index"]].source.page_number, fragments[p["index"]].source.clause_number
     ) in cited]
@@ -359,6 +432,13 @@ def profile(policy, rules, model):
                 "Проверь отрицания и оговорки по полным пунктам. Следует ли каждое последствие "
                 "из условия? Для «Что уточнить» проверь ссылку на документ, не считай её исключением. "
                 "Отвергни неподтверждённый отказ и противоречия между правилами и полисом.")
+    if gaps:
+        question += (
+            " Для «Пробел покрытия» подтвердите, что правила допускают покрытие на указанном "
+            "условии, а полис прямо исключает это покрытие или возможность выполнить это условие. "
+            "Молчание полиса или вариант из другой программы недостаточны. Проверьте особые "
+            "условия и любые оговорки, отменяющие ограничение, а также применимость следующего шага."
+        )
     if not verify_model_answer(model, question, review, passages=evidence):
         return missing
     return {"status": "ok", "fields": fields, "risks": risks}

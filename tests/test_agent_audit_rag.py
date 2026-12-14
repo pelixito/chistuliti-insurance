@@ -1,6 +1,8 @@
 """Проверка передачи источников в карточку без сети и вызова GigaChat."""
 
+import json
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from policy_analysis.profile import is_rules_document, profile
@@ -120,3 +122,86 @@ class AuditSearchTests(unittest.TestCase):
                      "К этому договору не применяются правила страхования КАСКО.",
                      "Застрахованные риски не зависят от выбранной программы."):
             self.assertFalse(profile(policy_with_pages(text), None, Recorder())["risks"])
+
+class CoverageGapTests(unittest.TestCase):
+    setUp = AuditSearchTests.setUp
+    policy_quote = "Опция «Стихия» не выбрана."
+    rules_quote = "Град покрывается только при выборе опции «Стихия»."
+    consequence = "Без опции «Стихия» повреждение от града не входит в выбранное покрытие."
+    action = "Уточните у страховщика, можно ли подключить опцию «Стихия»."
+
+    def gap(self, policy_index=0, rules_index=1):
+        return {
+            "consequence": self.consequence,
+            "next_step": self.action,
+            "policy": {"index": policy_index, "quote": self.policy_quote},
+            "rules": {"index": rules_index, "quote": self.rules_quote},
+        }
+
+    def test_analyze_returns_one_gap_with_both_sources_and_action(self):
+        from policy_analysis.analysis import analyze
+
+        policy = policy_with_pages("1. КАСКО. " + self.policy_quote)
+        rules = replace(policy_with_pages("8. " + self.rules_quote),
+                        document_id="b" * 64, source_url="https://example.test/rules.pdf")
+        gap = self.gap()
+        model = Recorder({"coverage_gaps": [gap, {**gap, "next_step": "Запросите условия опции."}]})
+        with (
+            patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy),
+            patch("policy_analysis.analysis.read_linked_rules", return_value=rules),
+        ):
+            card = analyze({"mode": "profile"}, lambda: model)
+
+        row, = card["risks"]
+        self.assertEqual(row["label"], "Пробел покрытия")
+        self.assertEqual(row["value"], f"{self.consequence} {self.action}")
+        self.assertEqual(len(model.requests), 2)
+        self.assertEqual(
+            [(c["source"]["document_kind"], c["source"]["page"], c["source"]["clause_number"], c["quote"])
+             for c in row["citations"]],
+            [("policy", 1, "1", self.policy_quote), ("rules", 1, "8", self.rules_quote)],
+        )
+        self.assertEqual(row["citations"][1]["source"]["pdf_url"], rules.source_url)
+        self.assertNotIn("pdf_url", row["citations"][0]["source"])
+
+    def test_gap_requires_an_exact_quote_at_each_correct_index_from_bound_documents(self):
+        policy = policy_with_pages("1. КАСКО. " + self.policy_quote)
+        rules = policy_with_pages("8. " + self.rules_quote)
+        for document, linked, candidate in (
+            (policy, None, self.gap()),
+            (policy_with_pages("1. КАСКО."), rules, self.gap()),
+            (policy, rules, self.gap(policy_index=1, rules_index=0)),
+            (policy, rules, self.gap(rules_index=99)),
+            (policy_with_pages("1. КАСКО. " + self.policy_quote, "2. Действует полис."),
+             rules, self.gap(policy_index=1, rules_index=2)),
+            (policy, rules, {**self.gap(), "consequence": "Компенсация составит 50%."}),
+        ):
+            with self.subTest(candidate=candidate, linked=linked is not None):
+                model = Recorder({"coverage_gaps": [candidate]})
+                self.assertFalse(profile(document, linked, model)["risks"])
+                self.assertEqual(len(model.requests), 1)
+
+    def test_late_individual_override_is_visible_to_reviewer_who_can_reject_gap(self):
+        override = "41. Особые условия. Повреждение от града покрывается и без опции «Стихия»."
+        policy = policy_with_pages(
+            "1. КАСКО. " + self.policy_quote,
+            *(f"{i}. Страховая сумма, объект страхования, страховая премия, франшиза." for i in range(2, 41)),
+            override,
+        )
+        rules = policy_with_pages("8. " + self.rules_quote)
+        self.search.return_value = {0: rules.clause_fragments[0]}
+        model = Recorder(approved=False)
+
+        def respond(messages):
+            if not model.requests:
+                payload = json.loads(messages[-1].content)
+                rule_index, = (p["index"] for p in payload["passages"] if p["kind"] == "rules")
+                model.draft = {"coverage_gaps": [self.gap(rules_index=rule_index)]}
+            return record(messages)
+
+        record = model.invoke
+        with patch("policy_analysis.profile._ranked_fragments", side_effect=[{}, {}]):
+            with patch.object(model, "invoke", side_effect=respond):
+                card = profile(policy, rules, model)
+        self.assertFalse(card["risks"])
+        self.assertIn(override, [p["text"] for p in model.requests[1]["evidence"]])
