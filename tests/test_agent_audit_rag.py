@@ -181,6 +181,47 @@ class CoverageGapTests(unittest.TestCase):
                 self.assertFalse(profile(document, linked, model)["risks"])
                 self.assertEqual(len(model.requests), 1)
 
+    def test_override_prevents_gap_even_if_reviewer_approves_and_draft_repeats_exclusion(self):
+        rules = policy_with_pages("8. " + self.rules_quote)
+        gap = self.gap(rules_index=2)
+        repeated = {"label": "Исключения", "value": self.consequence, "citations": [gap["policy"]]}
+        for condition, expected in (
+            ("Град покрывается без опции «Стихия».", "Что уточнить"),
+            ("В отступление от пункта 8 правил град входит в покрытие.", "Что уточнить"),
+            ("Град покрывается без опции «Стекло».", "Пробел покрытия"),
+            ("Без опции «Стихия» град не покрывается.", "Пробел покрытия"),
+            ("Град не покрывается без опции «Стихия».", "Пробел покрытия"),
+            ("В отступление от пункта 8.1 правил согласован ремонт.", "Пробел покрытия"),
+        ):
+            with self.subTest(condition=condition):
+                override = "2. Особые условия. " + condition
+                policy = policy_with_pages("1. КАСКО. " + self.policy_quote, override)
+                model = Recorder({"coverage_gaps": [gap], "risks": [repeated]})
+                row, = profile(policy, rules, model)["risks"]
+                self.assertEqual(row["label"], expected)
+                if expected == "Что уточнить":
+                    self.assertEqual(row["citations"][2]["quote"], override)
+                    self.assertNotIn(self.consequence, row["value"])
+
+    def test_no_second_hint_when_exclusion_also_cites_override(self):
+        condition = "2. Град покрывается без опции «Стихия»."
+        policy = policy_with_pages("1. КАСКО. " + self.policy_quote, condition)
+        gap = self.gap(rules_index=2)
+        exclusion = {"label": "Исключения", "value": self.consequence,
+                     "citations": [gap["policy"], {"index": 1, "quote": condition}]}
+        model = Recorder({"coverage_gaps": [gap], "risks": [exclusion]})
+        row, = profile(policy, policy_with_pages("8. " + self.rules_quote), model)["risks"]
+        self.assertEqual(row["label"], "Что уточнить")
+        self.assertEqual(len(row["citations"]), 3)
+
+    def test_silence_or_selected_option_cannot_prove_gap_even_when_approved(self):
+        for quote in ("Период действия полиса составляет один год.", "Опция «Стихия» выбрана."):
+            policy = policy_with_pages("1. КАСКО. " + quote)
+            gap = self.gap()
+            gap["policy"]["quote"] = quote
+            rules = policy_with_pages("8. " + self.rules_quote)
+            self.assertFalse(profile(policy, rules, Recorder({"coverage_gaps": [gap]}))["risks"])
+
     def test_late_individual_override_is_visible_to_reviewer_who_can_reject_gap(self):
         override = "41. Особые условия. Повреждение от града покрывается и без опции «Стихия»."
         policy = policy_with_pages(

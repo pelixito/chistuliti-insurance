@@ -51,6 +51,20 @@ _NEGATED_RULES = re.compile(r"\b(?:не\s+применяются\s+правил�
 _SPECIAL_TERMS = re.compile(r"особые\s+условия|стороны\s+согласовали|в\s+отступление\s+от", re.I)
 _OPTION_TERMS = re.compile(r"\bопци\w*\b|дополнительн\w+\s+(?:покрыти|риск|услуг)", re.I)
 _GAP_LABEL = "Пробел покрытия"
+_LIMITATION = re.compile(
+    r"\b(?:(?:не|нет|только|без|кроме)\b|исключ\w*|отсутств\w*|огранич\w*|"
+    r"отказ\w*|(?:суб)?лимит\w*|франшиз\w*|недоступ\w*|вычерк\w*)", re.I,
+)
+_OPTION = re.compile(r"""\bопци\w*\s*[«"“']([^»"”'\n]{1,80})[»"”']""", re.I)
+_WITHOUT_OPTION = re.compile(
+    r"\b(?:без|независимо\s+от)\s+(?:(?:подключения|выбора|наличия)\s+)?" + _OPTION.pattern, re.I,
+)
+_NEGATIVE_COVERAGE = re.compile(
+    r"\b(?:не\s+(?:покрыва|возмеща|вход|включ|предусмотр|призна|явля|действу)|исключен|исключён)", re.I,
+)
+_RULE_CHANGE = re.compile(
+    r"\bв\s+отступление\s+от\s+(?:пункта|п\.)\s*(\d+(?:\.\d+)*)\s+правил\b", re.I,
+)
 
 
 _BLANK_APPENDIX = re.compile(
@@ -338,7 +352,7 @@ def _coverage_gaps(items, sources, fragments):
             if not found:
                 break
             citations.extend(found)
-        if len(citations) != 2:
+        if len(citations) != 2 or not _LIMITATION.search(citations[0]["quote"]):
             continue
         pair = tuple(" ".join(c["quote"].casefold().split()) for c in citations)
         claim = " ".join(consequence.casefold().split())
@@ -350,6 +364,51 @@ def _coverage_gaps(items, sources, fragments):
         if len(rows) == 10:
             break
     return rows
+
+
+def _individual_exception(row, sources, fragments):
+    """Ищем прямую отсылку к тому же пункту или оговорку о той же опции."""
+    options = {name.casefold() for c in row["citations"] for name in _OPTION.findall(c["quote"])}
+    clauses = {c["source"]["clause_number"] for c in row["citations"]
+               if c["source"]["document_kind"] == "rules"}
+    for index, fragment in fragments.items():
+        if sources[index][1] != "policy":
+            continue
+        text = fragment.text
+        changed = clauses.intersection(_RULE_CHANGE.findall(text))
+        waived = any(
+            name.casefold() in options
+            for sentence in re.split(r"[.;!?]", text) if not _NEGATIVE_COVERAGE.search(sentence)
+            for name in _WITHOUT_OPTION.findall(sentence)
+        )
+        if changed or waived:
+            return _citations(sources, {index: fragment}, [{"index": index, "quote": text}])
+    return None
+
+
+def _check_exclusions(gaps, risks, sources, fragments):
+    # Модель иногда дублирует пробел в обычных исключениях.
+    bases = [c for gap in gaps for c in gap["citations"]]
+    shown_exceptions = []
+    for row in gaps + risks:
+        if row["label"] not in (_GAP_LABEL, "Исключения"):
+            yield row
+            continue
+        if row["label"] == "Исключения" and all(
+            any(c["source"] == b["source"] and
+                (c["quote"] in b["quote"] or b["quote"] in c["quote"]) for b in bases)
+            for c in row["citations"]
+        ):
+            continue
+        exception = _individual_exception(row, sources, fragments)
+        if exception is None:
+            yield row
+        elif exception and exception not in shown_exceptions:
+            shown_exceptions.append(exception)
+            yield {"label": "Что уточнить",
+                   "value": "В полисе есть отдельная оговорка. Сверьте её с указанным ограничением "
+                            "и уточните у страховщика, в каких случаях действует покрытие.",
+                   "citations": row["citations"] + [c for c in exception if c not in row["citations"]]}
 
 
 def profile(policy, rules, model):
@@ -413,7 +472,10 @@ def profile(policy, rules, model):
         if all(fragment.text in policy_passages or not _SPECIAL_TERMS.search(fragment.text)
                for fragment in policy.clause_fragments):
             gaps = _coverage_gaps(draft.get("coverage_gaps"), sources, fragments)
-    risks = (gaps + extra + risks)[:10 - len(hints)] + hints
+        risks = list(_check_exclusions(gaps, extra + risks, sources, fragments))
+    else:
+        risks = extra + risks
+    risks = risks[:10 - len(hints)] + hints
     if not fields and not risks:
         return missing
     review = [{"label": row["label"], "value": row["value"],
@@ -430,9 +492,10 @@ def profile(policy, rules, model):
     ) in cited]
     question = ("Подтверждены ли поля полиса и ограничения своими цитатами? "
                 "Проверь отрицания и оговорки по полным пунктам. Следует ли каждое последствие "
-                "из условия? Для «Что уточнить» проверь ссылку на документ, не считай её исключением. "
+                "из условия? Для «Что уточнить» проверь ссылку на документ или особую оговорку, "
+                "не считай запрос уточнения исключением. "
                 "Отвергни неподтверждённый отказ и противоречия между правилами и полисом.")
-    if gaps:
+    if any(row["label"] == _GAP_LABEL for row in risks):
         question += (
             " Для «Пробел покрытия» подтвердите, что правила допускают покрытие на указанном "
             "условии, а полис прямо исключает это покрытие или возможность выполнить это условие. "
