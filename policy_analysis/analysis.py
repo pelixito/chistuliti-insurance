@@ -12,13 +12,15 @@ from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 from pydantic import ValidationError
 
 from policy_analysis.agent.context import definition
+from policy_analysis.agent.acceptance import DATE_QUESTION as ACCEPTANCE_QUESTION, acceptance_followup
+from policy_analysis.agent.product import policy_product
 from policy_analysis.agent.verdict_agent import TRUSTED_QUESTIONS, clarification_question, run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
 from policy_analysis.document_questions import answer_document_question
 from policy_analysis.agent.review import verify_model_answer
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
-from policy_analysis.profile import is_rules_document, profile, rules_only_card
+from policy_analysis.profile import non_personal_card, profile
 from policy_analysis.public_rules import exact_entry, registered_rules, with_rule_links
 from policy_analysis.registry import matches_rule_edition, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
@@ -184,6 +186,8 @@ def answer_general_question(facts, model):
 
 
 def read_linked_rules(policy, payload):
+    if policy_product(policy) == "mixed":
+        return None
     attachment = payload.get("rules_document")
     _, edition = rule_reference(policy)
     if attachment is None:
@@ -211,7 +215,7 @@ def analyze(payload, model_factory):
         raise RequestError(400, "Не удалось прочитать тип события.")
     if payload.get("mode") == "profile":
         policy = read_uploaded_policy(payload)
-        if card := rules_only_card(policy):
+        if card := non_personal_card(policy):
             return card
         rules = read_linked_rules(policy, payload)
         model = WebModel(model_factory(), timeout=35, budget=75)
@@ -219,7 +223,10 @@ def analyze(payload, model_factory):
         try:
             card = profile(policy, rules, model)
             required, edition = rule_reference(policy)
-            if required and not rules:
+            if required and not rules and policy_product(policy) == "mixed":
+                card["rules_notice"] = ("В тексте упомянуто несколько видов страхования. "
+                                        "Уточните, какой раздел полиса и какие правила нужно проверить.")
+            elif required and not rules:
                 card["rules_notice"] = (
                     f"Карточка составлена только по полису. Приложите PDF правил редакции {edition}."
                     if edition else "Карточка составлена только по полису. Редакцию правил установить не удалось."
@@ -235,7 +242,7 @@ def analyze(payload, model_factory):
         turns = payload["clarifications"]
         last = turns[-1]
         explanation = definition(last["answer"])
-        if explanation and last["question"].strip() in TRUSTED_QUESTIONS:
+        if explanation and last["question"].strip() in TRUSTED_QUESTIONS | {ACCEPTANCE_QUESTION}:
             return {"status": "answered", "verdict": None, "event_id": event_id,
                     "message": explanation + " Вернёмся к вашему случаю.",
                     "question": last["question"].strip()}
@@ -292,10 +299,21 @@ def analyze(payload, model_factory):
             event_id = "document_question"
 
     policy = read_uploaded_policy(payload)
-    if event_id not in ("document_question", "simulation") and is_rules_document(policy):
-        return {"status": "insufficient_evidence", "verdict": None,
-                "message": "Загружены общие правила. Чтобы проверить ваш случай, загрузите индивидуальный полис "
-                           "с выбранной программой и перечнем рисков."}
+    if event_id not in ("document_question", "simulation") and (card := non_personal_card(policy)):
+        hint = card["risks"][0]
+        return {"status": "insufficient_evidence", "verdict": None, "citations": hint["citations"],
+                "message": f"{card['rules_notice']} {hint['value']}"}
+    required_rules, edition = rule_reference(policy)
+    if event_id in SUPPORTED_EVENTS and required_rules and edition is None:
+        if followup := acceptance_followup(policy, payload):
+            return followup
+    product = policy_product(policy)
+    # Событие вроде ДТП само по себе не определяет страховой продукт.
+    if product in ("dms", "osago", "mixed") and event_id not in ("document_question", "simulation"):
+        event_id = "unclear"
+        if model is None:
+            model = WebModel(model_factory())
+            search_query = ""
     if model is not None:
         if event_id in ("document_question", "simulation", "unclear", "unsupported"):
             model.stage = "ответ по договору"
@@ -316,14 +334,20 @@ def analyze(payload, model_factory):
             if event_id in ("document_question", "simulation") or answer["status"] == "answered" or answer.get("question"):
                 return with_rule_links(answer, options["rules"])
         if event_id == "unclear":
-            question = "Что именно произошло с автомобилем?"
+            question = {
+                "dms": "Какую медицинскую услугу вы хотите проверить по программе ДМС?",
+                "osago": "Чей ущерб вы хотите проверить и что именно пострадало?",
+                "mixed": "Какой вид страхования и раздел договора вы хотите проверить?",
+            }.get(product, "Что именно произошло с автомобилем?")
+            if any(turn["question"].strip() == question for turn in payload.get("clarifications", [])):
+                return {"status": "insufficient_evidence", "verdict": None,
+                        "message": "По этим сведениям и пунктам документа подтвердить покрытие пока не удалось."}
             return {"status": "insufficient_evidence", "verdict": None, "message": None, "question": question}
         if event_id == "unsupported":
             return {"status": "insufficient_evidence", "verdict": None,
                     "message": "Для этого вида события проверка пока недоступна."}
 
     rules = None
-    required_rules, edition = rule_reference(policy)
     if required_rules:
         if edition is None:
             return {"status": "insufficient_evidence", "verdict": None,

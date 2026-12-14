@@ -6,6 +6,7 @@ import re
 from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 
 from .agent.rag import ranked_rule_fragments
+from .agent.product import GUIDANCE, policy_product
 from .agent.review import verify_model_answer
 from .agent.verdict_agent import clarification_question
 from .semantic_features import embed
@@ -214,8 +215,9 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     ]}
     if mode != "document":
         data["mode"] = mode
+    instructions = _SIMULATION_INSTRUCTIONS if mode == "scenario_set" else _INSTRUCTIONS
     response = model.invoke([
-        SystemMessage(content=_SIMULATION_INSTRUCTIONS if mode == "scenario_set" else _INSTRUCTIONS),
+        SystemMessage(content=instructions + "\n" + GUIDANCE.get(policy_product(policy), "")),
         HumanMessage(content=json.dumps(data, ensure_ascii=False)),
     ])
     result = json.loads(response.content)

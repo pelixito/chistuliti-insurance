@@ -13,7 +13,7 @@ from policy_analysis.agent.rag import ranked_rule_fragments
 from policy_analysis.analysis import analyze, read_linked_rules
 from policy_analysis.clause_references import extract_clause_fragments
 from policy_analysis.models import Policy, PolicyPage
-from policy_analysis.profile import _AUDIT_QUERY
+from policy_analysis.agent.product import AUDIT_QUERIES
 
 
 class CitationModel:
@@ -72,7 +72,7 @@ def main():
             rules = read_linked_rules(policy, {})
             if rules is None:
                 parser.error(f"Нет локальной копии правил {insurer} от {date} с верной контрольной суммой.")
-            for mode, query in (("document", "угон автомобиля"), ("profile", _AUDIT_QUERY)):
+            for mode, query in (("document", "угон автомобиля"), ("profile", AUDIT_QUERIES["kasko"])):
                 print(insurer, mode, check(policy, rules, mode, query), flush=True)
 
 
