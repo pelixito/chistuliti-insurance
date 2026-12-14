@@ -5,6 +5,7 @@ import re
 
 from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 
+from .agent.rag import ranked_rule_fragments
 from .agent.review import verify_model_answer
 from .agent.verdict_agent import clarification_question
 from .semantic_features import embed
@@ -84,7 +85,7 @@ def _terms(text):
     return {word[:5] for word in _WORD.findall(text.casefold().replace("ё", "е"))}
 
 
-def _ranked_fragments(policy, question, search_query=""):
+def _ranked_fragments(policy, question, search_query="", *, priority=None):
     queries = [question]
     if search_query and search_query.casefold() != question.casefold():
         queries.append(search_query)
@@ -112,8 +113,15 @@ def _ranked_fragments(policy, question, search_query=""):
     )
     selected = {}
     length = 0
+    # Даже удачный поиск не должен вытеснить все остальные условия и оговорки.
+    for index, fragment in (priority or {}).items():
+        if length + len(fragment.text) <= _MAX_CONTEXT // 2 and fragment is policy.clause_fragments[index]:
+            selected[index] = fragment
+            length += len(fragment.text)
     for index, fragment in fragments[:_MAX_PASSAGES]:
-        if length + len(fragment.text) > _MAX_CONTEXT:
+        if len(selected) >= _MAX_PASSAGES:
+            break
+        if index in selected or length + len(fragment.text) > _MAX_CONTEXT:
             continue
         selected[index] = fragment
         length += len(fragment.text)
@@ -193,7 +201,8 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     sources = {index: (policy, "policy") for index in fragments}
     if rules is not None:
         offset = len(policy.clause_fragments)
-        selected_rules = _ranked_fragments(rules, question, search_query)
+        hits = ranked_rule_fragments(rules, search_query or question)
+        selected_rules = _ranked_fragments(rules, question, search_query, priority=hits)
         fragments.update({offset + index: fragment for index, fragment in selected_rules.items()})
         sources.update({offset + index: (rules, "rules") for index in selected_rules})
     if not fragments:

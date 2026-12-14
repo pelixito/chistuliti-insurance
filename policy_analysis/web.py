@@ -17,6 +17,7 @@ from policy_analysis.storage import Storage, WorkspaceConflict
 from dotenv import load_dotenv
 
 from policy_analysis.agent.gigachat import create_model
+from policy_analysis.agent.index_context import DEFAULT_INDEX, using_index
 from policy_analysis.analysis import MAX_PDF_BYTES, MODEL_TIMEOUT, RequestError, analyze, read_uploaded_policy
 from policy_analysis.paths import GIGACHAT_CA_PATH, RESOURCE_ROOT, STATE_ROOT
 from policy_analysis.rule_index import semantic_search
@@ -24,7 +25,7 @@ from policy_analysis.rule_index import semantic_search
 
 WEB_ROOT = RESOURCE_ROOT / "web"
 MAX_REQUEST_BYTES = 8 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
-RULES_INDEX = STATE_ROOT / ".chroma" / "public"
+RULES_INDEX = DEFAULT_INDEX
 STATIC_PATHS = frozenset({
     "/profile.css", "/report.css", "/report.js", "/profile.js", "/citation.js",
     "/index.html", "/workspace.html", "/draft.html",
@@ -217,7 +218,8 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                             factory = lambda: web_model(timeout=35)
                         if isinstance(payload, dict):
                             payload.pop("event_id", None)
-                        result = analyze(payload, factory)
+                        with using_index(rules_index):
+                            result = analyze(payload, factory)
                     finally:
                         analysis_slots.release()
                     status = 502 if result["status"] == "error" else 200

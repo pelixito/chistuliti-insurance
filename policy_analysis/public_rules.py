@@ -1,10 +1,11 @@
 """Подбор правил из доверенного реестра по ссылке в договоре."""
 
+import os
 import re
 from dataclasses import replace
 from functools import lru_cache
 from hashlib import sha256
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import httpx
 
@@ -12,11 +13,20 @@ from .models import Policy
 from .paths import RESOURCE_ROOT
 from .pdf_ingestion import read_policy_pdf_bytes
 from .registry import (
-    RegisteredDocument, document_identity, load_registry, normalize_insurer, regulation_references,
+    RegisteredDocument, document_identity, load_document, load_registry, normalize_insurer, regulation_references,
 )
 
 _REGISTRY = RESOURCE_ROOT / "examples" / "public-rules" / "registry.json"
 _MAX_BYTES = 32 * 1024 * 1024
+
+
+def known_rules_pdf(document_id: str) -> bool:
+    """Распознать правила даже с титульным листом без явного заголовка."""
+    try:
+        return any(entry.kind == "rules" and entry.sha256 == document_id
+                   for entry in load_registry(_REGISTRY).values())
+    except (OSError, ValueError):
+        return False
 
 
 def exact_entry(policy: Policy, edition: str) -> RegisteredDocument | None:
@@ -67,8 +77,11 @@ def registered_rules(policy: Policy, edition: str, attachment: Policy | None = N
         if attachment is not None:
             return attachment if attachment.document_id == entry.sha256 else None
         if not re.fullmatch(r"https://raw\.githubusercontent\.com/pelixito/chistuliti-insurance/"
-                            r"[a-f0-9]{40}/[\w/-]+\.pdf", entry.source):
+                            r"[a-f0-9]{40}/(?:kasko|osago|dms)/[\w-]+\.pdf", entry.source):
             return None
+        local_root = os.getenv("INSURANCE_DOCUMENTS_ROOT", "").strip()
+        if local_root:
+            return load_document(_REGISTRY.parent, entry, documents_root=Path(local_root))
         return _download(entry.source, entry.sha256)
     except (OSError, ValueError, httpx.HTTPError):
         return None
