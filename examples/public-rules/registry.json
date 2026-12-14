@@ -1,6 +1,6 @@
 {
   "kasko-ingosstrakh-2025-05-13": {
-    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/4a3384ee8c02312eadf5f5071ea523325ccc0bb6/kasko/ingosstrakh-vehicle-rules-2025-05-13.pdf",
+    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/b742cbcae7d56988a13455db613009666efc83ce/kasko/ingosstrakh-vehicle-rules-2025-05-13.pdf",
     "source_url": "https://ingos.ru/docs/prav_strakh_ts-13-05-2025.pdf",
     "insurer": "Ингосстрах",
     "insurance_type": "kasko",
@@ -9,21 +9,67 @@
     "sha256": "c774c69573e3945b995e805397e4fa8e4f317e707add4aa164a6f6a5c522c2d5"
   },
   "osago-cbr-837-p-2024-04-01": {
-    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/4a3384ee8c02312eadf5f5071ea523325ccc0bb6/osago/cbr-837-p-2024-04-01.pdf",
+    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/b742cbcae7d56988a13455db613009666efc83ce/osago/cbr-837-p-2024-04-01.pdf",
     "source_url": "https://www.cbr.ru/Queries/XsltBlock/File/131643/-1/2506#page=17",
     "insurer": "Банк России",
     "insurance_type": "osago",
     "kind": "rules",
     "edition": "2024-04-01",
+    "reference_number": "837-П",
     "sha256": "05e7b215e812849f383ffa87952a4e26cbecbeaaba3b8cb94d659df20997692d"
   },
   "dms-sogaz-life-2019-11-01": {
-    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/4a3384ee8c02312eadf5f5071ea523325ccc0bb6/dms/sogaz-life-dms-rules.pdf",
+    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/b742cbcae7d56988a13455db613009666efc83ce/dms/sogaz-life-dms-rules.pdf",
     "source_url": "https://sogaz-life.ru/upload/x36/2481b190c1ef287d4a007159.pdf",
     "insurer": "СОГАЗ-ЖИЗНЬ",
     "insurance_type": "dms",
     "kind": "rules",
     "edition": "2019-11-01",
     "sha256": "7d49160dcc354462a2e8199f40d6298522cd2f03d5ab2b02a36da4eacaa9a4fc"
+  },
+  "kasko-alfastrakhovanie-2025-05-29": {
+    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/b742cbcae7d56988a13455db613009666efc83ce/kasko/alfastrakhovanie-vehicle-rules-2025-05-29.pdf",
+    "source_url": "https://www.alfastrah.ru/upload/iblock/da8/6hxelk9vq4cnlhue3okjcluz1lowk2k0.pdf",
+    "insurer": "АльфаСтрахование",
+    "insurance_type": "kasko",
+    "kind": "rules",
+    "edition": "2025-05-29",
+    "sha256": "9a99eb09e431293542bea4ec47ce9339d686e0ede41dc539fe676c5b6d78bc99"
+  },
+  "kasko-sogaz-2024-03-01": {
+    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/b742cbcae7d56988a13455db613009666efc83ce/kasko/sogaz-vehicle-liability-gap-2024-03-01.pdf",
+    "source_url": "https://www.sogaz.ru/upload/iblock/f7f/5cuu6baobbq3y8xrgwh8qgo8070o0vk8/170_Pravila-strakhovaniya-TS-GO-FR-GAP-ot-01.03.2024.pdf",
+    "insurer": "СОГАЗ",
+    "insurance_type": "kasko",
+    "kind": "rules",
+    "edition": "2024-03-01",
+    "sha256": "83ac246eb28260c7b898b6c1a4dd6bf4bdae4c0b3806ba50a14324447ca9a1ce"
+  },
+  "dms-gazprom-2022-04-01": {
+    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/b742cbcae7d56988a13455db613009666efc83ce/dms/gazprom-insurance-dms-rules-2022-04-01.pdf",
+    "source_url": "https://gazpromins.ru/documents/pravila-dobrovolnogo-medicinskogo-strahovaniya-ot-01-04-2022-20-od.pdf",
+    "insurer": "Газпром Страхование",
+    "insurance_type": "dms",
+    "kind": "rules",
+    "edition": "2022-04-01",
+    "sha256": "872930420d865148b6e311f3ff21790dbdc615fcc344339a6abf4fe808fe72c3"
+  },
+  "dms-gazprom-tariffs-2022-04-01": {
+    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/b742cbcae7d56988a13455db613009666efc83ce/dms/gazprom-insurance-dms-tariffs-2022-04-01.pdf",
+    "source_url": "https://www.sogaz.ru/vtbins/documents/tarify-k-pravilam-dobrovolnogo-medicinskogo-strahovaniya-ot-01-04-2022-20-od.pdf",
+    "insurer": "Газпром Страхование",
+    "insurance_type": "dms",
+    "kind": "tariffs",
+    "edition": "2022-04-01",
+    "sha256": "714ccc12b484c5f6215eac5d83744462d0f3fd705012bb32d1935f055ca64b3e"
+  },
+  "dms-sogaz-2019-07-22": {
+    "source": "https://raw.githubusercontent.com/pelixito/chistuliti-insurance/b742cbcae7d56988a13455db613009666efc83ce/dms/sogaz-dms-2019-07-22.pdf",
+    "source_url": "https://www.sogaz.ru/upload/iblock/f12/003_pravila-dobrovolnogo-meditsinskogo-strakhovaniya-grazhdan-ot-22.07.2019_tarify-ot-30.06.2020.pdf",
+    "insurer": "СОГАЗ",
+    "insurance_type": "dms",
+    "kind": "rules",
+    "edition": "2019-07-22",
+    "sha256": "cd2fc9e37828be220f6844ae608be33b458c00b35cdf048bf639c798c8fe233c"
   }
 }

@@ -56,3 +56,36 @@ python -m policy_analysis.web
 ~~~
 
 После обновления корпуса или векторизации повторите команду `build`. Для поиска из командной строки используйте `python -m policy_analysis.rule_index search .chroma/public "угон автомобиля" --insurance-type kasko`.
+
+Реестр содержит восемь публичных PDF из снимка `document-examples` по коммиту
+`b742cbcae7d56988a13455db613009666efc83ce`: семь редакций правил КАСКО, ОСАГО и ДМС
+и один документ с тарифами ДМС. У каждой записи есть страховщик, вид документа,
+редакция, исходная ссылка, закреплённый URL PDF и контрольная сумма SHA-256.
+
+Если загрузка PDF по URL недоступна, можно собрать индекс из локальной копии корпуса.
+В отдельной рабочей папке Git откройте зафиксированный снимок:
+
+~~~powershell
+git fetch origin document-examples
+git worktree add --detach ../document-corpus b742cbcae7d56988a13455db613009666efc83ce
+python -m policy_analysis.rule_index build examples/public-rules/registry.json .chroma/public --documents-root ../document-corpus
+~~~
+
+Поиск сохраняет ссылку именно на PDF закреплённого снимка, физический номер страницы
+(с единицы), номер пункта, если он найден, и дословный фрагмент извлечённого текста.
+В результате сборки поле `pages_without_text` перечисляет страницы без читаемого
+текстового слоя. В сканах с OCR возможны ошибки исходного распознавания.
+
+Фильтры по страховщику, виду страхования и виду документа можно сочетать:
+
+~~~powershell
+python -m policy_analysis.rule_index search .chroma/public "угон автомобиля" --insurance-type kasko --insurer "Ингосстрах" --document-kind rules
+python -m policy_analysis.rule_index search .chroma/public "медицинская помощь" --insurance-type dms --insurer "СОГАЗ"
+~~~
+
+Для подключения фильтра к интерфейсу передайте в существующий `POST /api/search-rules`
+JSON `{"query":"угон автомобиля","insurance_type":"kasko","insurer":"Ингосстрах"}`.
+Необязательный `document_kind` принимает `rules` (по умолчанию) или `tariffs`.
+Результаты включают метаданные `source.insurer`, `source.insurance_type`,
+`source.edition`, `source.pdf_url`, `source.page`, `source.clause_number`
+и исходный текст `text`. Приватные полисы из этой выдачи исключаются.

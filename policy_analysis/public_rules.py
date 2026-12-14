@@ -11,44 +11,34 @@ import httpx
 from .models import Policy
 from .paths import RESOURCE_ROOT
 from .pdf_ingestion import read_policy_pdf_bytes
-from .registry import RegisteredDocument, load_registry
+from .registry import (
+    RegisteredDocument, document_identity, load_registry, normalize_insurer, regulation_references,
+)
 
 _REGISTRY = RESOURCE_ROOT / "examples" / "public-rules" / "registry.json"
-_PRODUCTS = {"каско": "kasko", "осаго": "osago", "дмс": "dms"}
-_PRODUCT = re.compile(r"\b(?:каско|осаго|дмс)\b")
-_PRODUCT_LINE = re.compile(
-    r"^(?:страховой\s+полис|полис|вид страхования|страховой продукт|продукт)\b"
-)
-_INSURER = re.compile(r"^страховщик\s*[:：–—-]\s*(.*)$")
 _MAX_BYTES = 32 * 1024 * 1024
-
-
-def _company(name: str) -> str:
-    name = " ".join(name.casefold().split()).replace("‑", "-")
-    name = re.sub(r'^(?:спао|пао|ао|ооо|сао)(?=\s|[«"“„])\s*', "", name)
-    return name.strip('«»"“”„ .')
 
 
 def exact_entry(policy: Policy, edition: str) -> RegisteredDocument | None:
     # Проверяем реквизиты на всех страницах, включая приложения и второй полис.
     # Сохраняем консервативную проверку всех названий продуктов в шапке.
-    header = policy.pages[0].text[:3000].casefold() if policy.pages else ""
-    products = set(_PRODUCT.findall(header))
-    insurers = set()
-    for page in policy.pages:
-        for raw in page.text.splitlines():
-            line = " ".join(raw.casefold().split())
-            if match := _INSURER.fullmatch(line):
-                insurers.add(_company(match[1]))
-            if _PRODUCT_LINE.match(line) or line in _PRODUCTS:
-                products.update(_PRODUCT.findall(line))
+    products, insurers = document_identity(policy)
     if len(products) != 1 or len(insurers) != 1 or "" in insurers:
         return None
-    product = _PRODUCTS[products.pop()]
+    product = next(iter(products))
+    regulations = regulation_references("\n".join(page.text for page in policy.pages))
     matches = [
         entry for entry in load_registry(_REGISTRY).values()
         if entry.kind == "rules" and entry.insurance_type == product
-        and _company(entry.insurer) in insurers and entry.edition == edition
+        and entry.edition == edition
+        and (
+            (entry.reference_number is None and normalize_insurer(entry.insurer) in insurers)
+            or (
+                product == "osago" and normalize_insurer(entry.insurer) == "банк россии"
+                and entry.reference_number is not None
+                and regulations == {(entry.edition, entry.reference_number)}
+            )
+        )
     ]
     return matches[0] if len(matches) == 1 else None
 

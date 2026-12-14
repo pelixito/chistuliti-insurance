@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from hashlib import file_digest, sha256
 from io import BytesIO
 from pathlib import Path
@@ -17,7 +18,7 @@ from zlib import error as ZlibError
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
-from .clause_references import extract_clause_fragments
+from .clause_references import extract_clause_fragments, table_ranges
 from .models import Policy, PolicyPage
 
 _DOWNLOAD_LIMIT = 32 * 1024 * 1024
@@ -47,6 +48,36 @@ def _save_pages(key: str, pages: tuple[PolicyPage, ...]) -> None:
 
 class PdfInputError(ValueError):
     """PDF нельзя использовать как источник текста."""
+
+
+def _page_text(page) -> str:
+    text = page.extract_text() or ""
+    # Ordinary prose already has a reading order. Try positional extraction
+    # only when short lines suggest fields or cells, and require aligned rows.
+    short_lines = sum(0 < len(line.strip()) <= 60 for line in text.splitlines())
+    if short_lines < 3:
+        return text
+    try:
+        # OCR overlays already provide a logical reading order. Positional
+        # extraction of invisible glyphs can lose text in scanned documents.
+        resources = page.get("/Resources")
+        if resources is None or not resources.get_object().get("/Font"):
+            return text
+        if page.images.keys():
+            stream = page.get_contents()
+            if stream is not None and any(
+                operator == b"Tr" and operands and operands[0] == 3
+                for operands, operator in stream.operations
+            ):
+                return text
+        layout = page.extract_text(extraction_mode="layout") or ""
+    except (PyPdfError, ValueError, TypeError, KeyError, AttributeError, NotImplementedError):
+        return text
+    if table_ranges(layout) and Counter(c for c in layout if not c.isspace()) == Counter(
+        c for c in text if not c.isspace()
+    ):
+        return layout
+    return text
 
 
 def _ocr_page(stream, number, tools):
@@ -84,7 +115,7 @@ def _read_policy(stream: BinaryIO, name: str, url: str | None = None, *, ocr_too
         for number, page in enumerate(reader.pages, start=1):
             if number > 500:
                 raise PdfInputError("Документ превышает лимит в 500 страниц.")
-            text = page.extract_text() or ""
+            text = _page_text(page)
             if ocr_tools and not text.strip() and page.images.keys():
                 text = _ocr_page(stream, number, ocr_tools)
             text_size += len(text)

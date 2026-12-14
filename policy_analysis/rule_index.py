@@ -4,15 +4,17 @@ import argparse
 import json
 import os
 import re
+from contextlib import contextmanager
 from hashlib import sha256
 from inspect import getsource
 from heapq import nsmallest
 from struct import Struct
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import sleep
 
 from . import semantic_features
-from .registry import load_document, load_registry
+from .registry import load_document, load_registry, normalize_insurer
 from .semantic_features import embed
 
 _INDEX_VERSION = 2
@@ -21,14 +23,44 @@ _SNAPSHOT_FILE = "active-corpus.json"
 _EMBEDDING_FINGERPRINT = sha256(getsource(semantic_features).encode("utf-8")).hexdigest()
 
 
-def build_index(registry_path: Path, directory: Path) -> dict:
+@contextmanager
+def _atomic_text_file(path: Path):
+    temp_path = None
+    try:
+        with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as temp:
+            temp_path = Path(temp.name)
+            yield temp
+        # Windows cannot replace an open temporary file. A concurrent reader
+        # can also briefly hold the destination without delete sharing.
+        for attempt in range(4):
+            try:
+                os.replace(temp_path, path)
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) not in (32, 33) or attempt == 3:
+                    raise
+                sleep(0.05 * (attempt + 1))
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+def build_index(registry_path: Path, directory: Path, *, documents_root: Path | None = None) -> dict:
     """Опубликовать снимок только после записи всех фрагментов."""
     registry = load_registry(registry_path)
     if not registry:
         raise ValueError("Реестр документов пуст.")
-    documents = {
-        name: load_document(registry_path.parent, entry) for name, entry in registry.items()
-    }
+    documents = {}
+    for name, entry in registry.items():
+        try:
+            if documents_root is None:
+                documents[name] = load_document(registry_path.parent, entry)
+            else:
+                documents[name] = load_document(
+                    registry_path.parent, entry, documents_root=documents_root,
+                )
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Не удалось индексировать {name}: {error}") from error
     fingerprint = {
         name: [entry.model_dump(mode="json"), documents[name].document_id]
         for name, entry in registry.items()
@@ -65,29 +97,21 @@ def build_index(registry_path: Path, directory: Path) -> dict:
     collection_name = f"insurance-v{_INDEX_VERSION}-{digest}"
     directory.mkdir(parents=True, exist_ok=True)
     records_file = directory / (collection_name + ".jsonl")
-    with NamedTemporaryFile("w", encoding="utf-8", dir=directory, delete=False) as temp:
-        temp_path = Path(temp.name)
-        try:
-            for _, passage, metadata in records:
-                vector = _VECTOR.pack(*embed(passage)).hex()
-                temp.write(json.dumps([passage, metadata, vector], ensure_ascii=False) + "\n")
-            temp.flush()
-            os.replace(temp_path, records_file)
-        finally:
-            temp_path.unlink(missing_ok=True)
+    with _atomic_text_file(records_file) as temp:
+        for _, passage, metadata in records:
+            vector = _VECTOR.pack(*embed(passage)).hex()
+            temp.write(json.dumps([passage, metadata, vector], ensure_ascii=False) + "\n")
 
     snapshot = {
         "collection": collection_name, "documents": len(documents), "fragments": len(records),
         "embedding_fingerprint": _EMBEDDING_FINGERPRINT,
+        "pages_without_text": {
+            name: [page.page_number for page in document.pages if not page.text.strip()]
+            for name, document in documents.items() if any(not page.text.strip() for page in document.pages)
+        },
     }
-    with NamedTemporaryFile(
-        "w", encoding="utf-8", dir=directory, prefix=".corpus-", delete=False
-    ) as temp:
+    with _atomic_text_file(directory / _SNAPSHOT_FILE) as temp:
         json.dump(snapshot, temp, ensure_ascii=False)
-    try:
-        os.replace(temp.name, directory / _SNAPSHOT_FILE)
-    finally:
-        Path(temp.name).unlink(missing_ok=True)
     return snapshot
 
 
@@ -105,7 +129,7 @@ def _tokens(text):
 def semantic_search(
     directory: Path, query: str, *, limit: int = 5,
     insurance_type: str | None = None, registry_ids: list[str] | None = None,
-    document_kind: str | None = None,
+    document_kind: str | None = None, insurer: str | None = None,
 ) -> list[dict]:
     """Вернуть дословные фрагменты и метаданные наиболее близких результатов."""
     if not re.search(r"[^\W_]", query) or limit < 1:
@@ -127,12 +151,15 @@ def semantic_search(
     phrase = " " + " ".join(words) + " " if len(words) >= 2 and terms else None
     query_vector = embed(query)
     registry_filter = set(registry_ids) if registry_ids is not None else None
+    insurer_filter = normalize_insurer(insurer) if insurer is not None else None
 
     def candidates():
         with (directory / (collection + ".jsonl")).open(encoding="utf-8") as file:
             for line in file:
                 passage, source, packed = json.loads(line)
                 if insurance_type is not None and source["insurance_type"] != insurance_type:
+                    continue
+                if insurer_filter is not None and normalize_insurer(source["insurer"]) != insurer_filter:
                     continue
                 if document_kind is not None and source["kind"] != document_kind:
                     continue
@@ -165,20 +192,24 @@ def main() -> None:
     build = commands.add_parser("build")
     build.add_argument("registry", type=Path)
     build.add_argument("directory", type=Path)
+    build.add_argument("--documents-root", type=Path, help="Локальная копия ветки document-examples.")
     search = commands.add_parser("search")
     search.add_argument("directory", type=Path)
     search.add_argument("query")
     search.add_argument("--limit", type=int, default=5)
     search.add_argument("--insurance-type", choices=("kasko", "osago", "dms"))
+    search.add_argument("--insurer", help="Название страховщика из реестра.")
+    search.add_argument("--document-kind", choices=("policy", "rules", "tariffs"))
     search.add_argument("--registry-id", action="append")
     args = parser.parse_args()
     try:
         if args.command == "build":
-            result = build_index(args.registry, args.directory)
+            result = build_index(args.registry, args.directory, documents_root=args.documents_root)
         else:
             result = semantic_search(
                 args.directory, args.query, limit=args.limit,
                 insurance_type=args.insurance_type, registry_ids=args.registry_id,
+                insurer=args.insurer, document_kind=args.document_kind,
             )
     except (OSError, ValueError) as error:
         parser.exit(1, f"Ошибка: {error}\n")

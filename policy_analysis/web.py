@@ -47,15 +47,22 @@ def search_rules(payload, directory):
         raise RequestError(400, "Введите поисковый запрос.")
     query = payload.get("query")
     insurance_type = payload.get("insurance_type")
+    insurer = payload.get("insurer")
+    document_kind = payload.get("document_kind", "rules")
     if not isinstance(query, str) or not query.strip() or len(query) > 400:
         raise RequestError(400, "Введите запрос длиной до 400 символов.")
     if not any(char.isalnum() for char in query):
         raise RequestError(400, "Введите запрос, содержащий буквы или цифры.")
     if insurance_type not in (None, "kasko", "osago", "dms"):
         raise RequestError(400, "Выберите КАСКО, ОСАГО или ДМС.")
+    if insurer is not None and (not isinstance(insurer, str) or len(insurer) > 200):
+        raise RequestError(400, "Введите название страховщика длиной до 200 символов.")
+    if document_kind not in ("rules", "tariffs"):
+        raise RequestError(400, "Выберите правила или тарифы.")
     try:
         return semantic_search(
-            directory, query.strip(), insurance_type=insurance_type, document_kind="rules",
+            directory, query.strip(), insurance_type=insurance_type, document_kind=document_kind,
+            insurer=(insurer.strip() or None) if insurer is not None else None,
         )
     except (OSError, ValueError) as error:
         raise RequestError(503, "Поиск недоступен. Пересоберите локальный индекс правил.") from error
