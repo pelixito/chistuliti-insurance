@@ -4,8 +4,11 @@ import json
 import re
 
 from .agent.gigachat import HumanMessage, SystemMessage
+from .agent.rag import ranked_rule_fragments
 from .agent.review import verify_model_answer
 from .document_questions import _citations, _ranked_fragments
+from .public_rules import known_rules_pdf
+from .registry import _RULES_REFERENCE
 
 _FIELDS = (
     "Страховщик", "Вид страхования", "Объект страхования", "Срок действия",
@@ -17,6 +20,72 @@ _RISKS = (
     "Ограничения по водителям", "Территориальные ограничения", "Особые условия",
     "Износ и уменьшение выплаты", "Осмотр и ремонт", "Порядок оплаты взносов",
 )
+# Текст запроса не содержит данных клиента.
+_AUDIT_QUERY = (
+    "Исключения КАСКО, угон, ДТП, неустановленный виновник, обоюдная вина, "
+    "франшиза, лимиты, срок уведомления, перечень рисков по выбранной программе страхования"
+)
+_COVERAGE_REFERENCE = re.compile(
+    r"\b(?:перечень\s+(?:страховых\s+)?рисков|(?:застрахованные|страховые)\s+риски|"
+    r"(?:объ[её]м\s+)?(?:страховое\s+)?покрыти[ея]|страховые\s+случаи)\s+"
+    r"(?:завис\w*\s+от|определя\w*|предусмотрен\w*|указан\w*|содерж\w*)\s+"
+    r"(?:(?:в|согласно|в\s+соответствии\s+с|условиями|выбранн\w*|страхователем)\s+)*"
+    r"(?P<kind>программ|приложени)\w*\b", re.I,
+)
+_CHOSEN_PROGRAM = re.compile(
+    r"\b(?:выбран[аы]?\s+программ[аы]\b|(?:выбранная\s+)?программа(?:\s+страхования)?"
+    r"\s*[:–—-]\s*[«\"а-яa-z0-9])", re.I,
+)
+_RULES_HEADING = re.compile(
+    r"(?:(?:общие|типовые)\s+)?правила\s+"
+    r"(?:(?:комплексного|добровольного|обязательного|комбинированного|медицинского)\s+){0,3}"
+    r"страхования(?:\s+(?:транспортных\s+средств|средств\s+автотранспорта|автотранспорта|тс|каско))?"
+    r"(?:[ \t]+\(каско\))?(?:[ \t]+\d{1,3})?[ \t]*(?=\r?\n|$)", re.I,
+)
+_SENTENCE_CONTINUATION = re.compile(
+    r"\s*(?:не\s+)?(?:являются|применяются|действуют|составляют|входят|прилагаются)\b", re.I,
+)
+_NEGATED_RULES = re.compile(r"\b(?:не\s+применяются\s+правила|правила\s+страхования\s+не\s+применяются)\b", re.I)
+
+
+def _rules_title(document):
+    page = next((p for p in document.pages if p.text.strip()), None)
+    if page:
+        text = page.text.lstrip()
+        match = _RULES_HEADING.match(text)
+        if match and not _SENTENCE_CONTINUATION.match(text, match.end()):
+            return page.page_number, match[0].rstrip()
+        if known_rules_pdf(document.document_id):
+            return page.page_number, text.splitlines()[0][:256].rstrip()
+    return None
+
+
+def is_rules_document(policy):
+    """Опознаём правила по заголовку или по контрольной сумме из реестра."""
+    return _rules_title(policy) is not None
+
+
+def rules_only_card(policy):
+    heading = _rules_title(policy)
+    if not heading:
+        return None
+    page, title = heading
+    # Заголовок может пересекать границу фрагментов. Цитируем его прямо со страницы.
+    # Для интерфейса policy обозначает основной загруженный файл, а не приложение.
+    citation = {"role": "basis", "quote": title, "source": {
+        "document_id": policy.document_id, "document_kind": "policy",
+        "source_file": policy.source, "page": page, "clause_number": None,
+    }}
+    return {
+        "status": "ok", "fields": [],
+        "rules_notice": "Загружены общие правила страхования. По ним нельзя определить ваш набор рисков.",
+        "risks": [{"label": "Что уточнить",
+                   "value": "Загрузите индивидуальный полис с выбранной программой и перечнем рисков. "
+                            "Приложите к нему правила нужной редакции.",
+                   "citations": [citation]}],
+    }
+
+
 # Это подсказки для поиска, а не основания автоматически объявить условие риском.
 _RISK_SIGNALS = tuple(re.compile(pattern, re.I) for pattern in (
     r"\b(?:неустановленн\w+\s+(?:лиц|водител)|виновник\s+не\s+установлен|ГИБДД\s+отсутству)",
@@ -97,7 +166,38 @@ def _numbers(text):
     return set(_NUMBER.findall(re.sub(r"(?<=\d)\s+(?=\d{3}\b)", "", text)))
 
 
-def _profile_fragments(document, kind):
+def _document_hints(policy, rules, sources, fragments):
+    """Запросить документ по явной отсылке, не делая выводов о составе покрытия."""
+    chosen = any(_CHOSEN_PROGRAM.search(page.text) for page in policy.pages)
+    seen = set()
+    for index, fragment in fragments.items():
+        if len(fragment.text) > 1024:
+            continue
+        if rules is None and _RULES_REFERENCE.search(fragment.text) and not _NEGATED_RULES.search(fragment.text):
+            topic = "rules"
+            action = ("Приложите PDF правил именно той редакции, на которую ссылается полис. "
+                      "По одному полису нельзя проверить все условия этой редакции.")
+        elif match := _COVERAGE_REFERENCE.search(fragment.text):
+            topic = match["kind"].casefold()
+            if topic == "программ":
+                if chosen:
+                    continue
+                action = ("Уточните, какая программа выбрана в полисе, и сверьте её перечень рисков. "
+                          "Варианты из общих условий могут отличаться.")
+            else:
+                if sources[index][1] != "policy":
+                    continue
+                action = ("Сверьте перечень рисков в приложении к договору. "
+                          "Если его нет под рукой, запросите копию у страховщика.")
+        else:
+            continue
+        if topic not in seen:
+            seen.add(topic)
+            yield {"label": "Что уточнить", "value": action,
+                   "citations": [{"index": index, "quote": fragment.text}]}
+
+
+def _profile_fragments(document, kind, retrieved):
     selected = _ranked_fragments(document, " ".join(_FIELDS if kind == "policy" else _RISKS))
     if kind == "policy":
         for index, fragment in enumerate(document.clause_fragments[:2]):
@@ -106,7 +206,12 @@ def _profile_fragments(document, kind):
     # Повторяющиеся условия могут занять всю основную выдачу. Добавляем до
     # одного пропущенного пункта на тему, сохраняя исходную нумерацию и текст.
     remaining = 4000
-    for signal in _RISK_SIGNALS:
+    for index, fragment in retrieved.items():
+        if index not in selected and len(fragment.text) <= remaining:
+            selected[index] = fragment
+            remaining -= len(fragment.text)
+    references = (_COVERAGE_REFERENCE, _RULES_REFERENCE) if kind == "policy" else (_COVERAGE_REFERENCE,)
+    for signal in references + _RISK_SIGNALS:
         for index, fragment in enumerate(document.clause_fragments):
             if index in selected or len(fragment.text) > remaining:
                 continue
@@ -148,18 +253,30 @@ def _rows(items, labels, sources, fragments):
 
 def profile(policy, rules, model):
     """Извлечь карточку и риски за один запрос с отдельной проверкой вывода."""
+    if card := rules_only_card(policy):
+        return card
     missing = {"status": "insufficient_evidence", "fields": [], "risks": [],
                "message": "Не удалось подтвердить условия по тексту документов."}
     fragments = {}
     sources = {}
+    retrieved = {}
+    if rules is not None:
+        for index, fragment in ranked_rule_fragments(rules, _AUDIT_QUERY, limit=5).items():
+            if (type(index) is int and 0 <= index < len(rules.clause_fragments)
+                    and rules.clause_fragments[index] is fragment):
+                retrieved[index] = fragment
+    review_indices = set()
     for document, kind in ((policy, "policy"), (rules, "rules")):
         if document is None:
             continue
-        selected = _profile_fragments(document, kind)
-        for _, fragment in sorted(selected.items()):
+        matches = retrieved if kind == "rules" else {}
+        selected = _profile_fragments(document, kind, matches)
+        for original_index, fragment in sorted(selected.items()):
             index = len(fragments)
             fragments[index] = fragment
             sources[index] = (document, kind)
+            if original_index in matches:
+                review_indices.add(index)
     if not fragments:
         return missing
     payload = {"fields": _FIELDS, "risks": _RISKS, "passages": [
@@ -179,7 +296,8 @@ def profile(policy, rules, model):
     fields = _rows(draft.get("fields"), _FIELDS, sources, fragments)
     risks = _rows(draft.get("risks"), _RISKS, sources, fragments)
     extra = _rows(list(_fault_exclusions(sources, fragments, risks)), _RISKS, sources, fragments)
-    risks = (extra + risks)[:10]
+    hints = _rows(list(_document_hints(policy, rules, sources, fragments)), ("Что уточнить",), sources, fragments)
+    risks = (extra + risks)[:10 - len(hints)] + hints
     if not fields and not risks:
         return missing
     review = [{"label": row["label"], "value": row["value"],
@@ -190,12 +308,14 @@ def profile(policy, rules, model):
     cited = {(c["source"]["document_kind"], c["source"]["page"], c["source"]["clause_number"])
              for row in fields + risks for c in row["citations"]}
     check_policy = any(kind == "rules" for kind, _, _ in cited)
-    evidence = [p for p in payload["passages"] if (check_policy and p["kind"] == "policy") or (
+    evidence = [p for p in payload["passages"] if p["index"] in review_indices or (
+        check_policy and p["kind"] == "policy") or (
         p["kind"], fragments[p["index"]].source.page_number, fragments[p["index"]].source.clause_number
     ) in cited]
     question = ("Подтверждены ли поля полиса и ограничения своими цитатами? "
                 "Проверь отрицания и оговорки по полным пунктам. Следует ли каждое последствие "
-                "из условия? Отвергни неподтверждённый отказ и противоречия между правилами и полисом.")
+                "из условия? Для «Что уточнить» проверь ссылку на документ, не считай её исключением. "
+                "Отвергни неподтверждённый отказ и противоречия между правилами и полисом.")
     if not verify_model_answer(model, question, review, passages=evidence):
         return missing
     return {"status": "ok", "fields": fields, "risks": risks}

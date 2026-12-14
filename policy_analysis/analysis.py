@@ -18,7 +18,7 @@ from policy_analysis.conditions import read_case_facts
 from policy_analysis.document_questions import answer_document_question
 from policy_analysis.agent.review import verify_model_answer
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
-from policy_analysis.profile import profile
+from policy_analysis.profile import is_rules_document, profile, rules_only_card
 from policy_analysis.public_rules import exact_entry, registered_rules, with_rule_links
 from policy_analysis.registry import matches_rule_edition, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
@@ -211,6 +211,8 @@ def analyze(payload, model_factory):
         raise RequestError(400, "Не удалось прочитать тип события.")
     if payload.get("mode") == "profile":
         policy = read_uploaded_policy(payload)
+        if card := rules_only_card(policy):
+            return card
         rules = read_linked_rules(policy, payload)
         model = WebModel(model_factory(), timeout=35, budget=75)
         model.stage = "карточка полиса"
@@ -228,7 +230,7 @@ def analyze(payload, model_factory):
             return {"status": "error", "verdict": None, "retryable": True,
                     "message": "Не удалось составить карточку полиса. Повторите проверку."}
     facts = conversation_facts(payload)
-    if event_id and payload.get("clarifications") and payload.get("mode") not in ("general", "scenario_set"):
+    if payload.get("clarifications") and payload.get("mode") not in ("general", "scenario_set"):
         # Validate the full history above, including the length of side questions.
         turns = payload["clarifications"]
         last = turns[-1]
@@ -290,6 +292,10 @@ def analyze(payload, model_factory):
             event_id = "document_question"
 
     policy = read_uploaded_policy(payload)
+    if event_id not in ("document_question", "simulation") and is_rules_document(policy):
+        return {"status": "insufficient_evidence", "verdict": None,
+                "message": "Загружены общие правила. Чтобы проверить ваш случай, загрузите индивидуальный полис "
+                           "с выбранной программой и перечнем рисков."}
     if model is not None:
         if event_id in ("document_question", "simulation", "unclear", "unsupported"):
             model.stage = "ответ по договору"
