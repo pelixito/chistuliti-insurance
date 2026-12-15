@@ -4,7 +4,8 @@ import pytest
 from jsonschema import Draft202012Validator
 
 
-evaluate = pytest.importorskip("quality_eval").evaluate
+quality_eval = pytest.importorskip("quality_eval")
+evaluate = quality_eval.evaluate
 
 VALIDATOR = Draft202012Validator({
     "type": "object",
@@ -55,3 +56,37 @@ def test_scoring_rejects_runs_that_cannot_be_aligned_with_gold(version, ids, mes
     run = {"gold_version": version, "cases": [{"id": case_id} for case_id in ids]}
     with pytest.raises(ValueError, match=message):
         evaluate(GOLD, run, VALIDATOR, {}, str, acceptance=False)
+
+
+@pytest.mark.parametrize(("reviewed_gaps", "paired", "delta", "relative"), [
+    (["G1", "G2", "G2", "unlisted"], [(True, True), (False, True)], 50, 1),
+    (["G2"], [(True, False), (False, True)], 0, 0),
+    ([], [(True, False), (False, False)], -50, -1),
+])
+def test_paired_pilot_reports_gained_and_lost_gaps(reviewed_gaps, paired, delta, relative):
+    gold = {"version": "test", "cases": [
+        {**GOLD["cases"][0], "gaps": ["G1", "G2"]},
+    ]}
+    baseline_case = {
+        "id": "case", "response": INSUFFICIENT, "exclusions": ["E1"], "gaps": ["G1"],
+    }
+    inputs = {"gold_version": "test", "configuration": {"rules_version": "test"}}
+    baseline = evaluate(
+        gold, {**inputs, "cases": [baseline_case]}, VALIDATOR, {}, str, acceptance=False,
+    )
+    audited = evaluate(
+        gold, {**inputs, "cases": [{**baseline_case, "gaps": reviewed_gaps}]},
+        VALIDATOR, {}, str, acceptance=False,
+    )
+    report = quality_eval.compare_modes(baseline, audited, "relative", acceptance=False)
+
+    assert audited["gold_gaps"] == 2
+    assert audited["found_gaps"] == sum(after for _, after in paired)
+    assert audited["cases"][0]["unexpected_gaps"] == sorted(set(reviewed_gaps) - {"G1", "G2"})
+    assert report["paired_gaps"] == [
+        {"case_id": "case", "gap": gap, "without_auditor": before, "with_auditor": after}
+        for gap, (before, after) in zip(("G1", "G2"), paired)
+    ]
+    assert report["percentage_points"] == delta
+    assert report["relative_uplift"] == relative
+    assert report["uplift_target"] == {"status": "unchecked", "reason": "pilot run"}
