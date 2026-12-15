@@ -6,6 +6,7 @@ from hashlib import sha256
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from policy_analysis.agent.product import policy_product
 from policy_analysis.analysis import analyze, read_linked_rules
 from policy_analysis.profile import is_rules_document, profile
 from test_agent_audit import Recorder
@@ -37,6 +38,31 @@ class ArchiveProbe(unittest.TestCase):
 
 
 class DocumentScope(unittest.TestCase):
+    def test_company_header_and_insurance_draft_stop_personal_analysis(self):
+        for prefix, title in (
+            ("ООО «СК Пример»\n58\n", "Приложение №8 ОБРАЗЕЦ ДОГОВОРА"),
+            ("АО «Пример»\n", "Приложение №9 ОБРАЗЕЦ ПОЛИСА"),
+            ("", "Проект договора\nстрахования средств транспорта и гражданской ответственности"),
+            ("", "Проект типового договора страхования"),
+        ):
+            document = policy_with_pages(prefix + title + "\nПрограмма страхования")
+            with self.subTest(title=title), patch("policy_analysis.analysis.read_uploaded_policy",
+                                                   return_value=document):
+                card = analyze({"mode": "profile"}, lambda: self.fail("Модель не нужна"))
+                hint, = card["risks"]
+                citation, = hint["citations"]
+                self.assertTrue(citation["quote"].startswith(title.splitlines()[0]))
+                self.assertIn(citation["quote"], document.pages[0].text)
+                self.assertIn("полис", hint["value"])
+                answer = analyze({"event_id": "accident", "facts": "ДТП"}, lambda: self.fail())
+                self.assertIsNone(answer["verdict"])
+
+    def test_project_reference_in_policy_does_not_make_it_a_draft(self):
+        policy = policy_with_pages("Полис КАСКО\nПроект договора страхования направлен ранее.")
+        model = Recorder()
+        profile(policy, None, model)
+        self.assertTrue(model.requests)
+
     def test_application_after_running_header_is_a_blank_form(self):
         for heading in (
             "Правила страхования средств автотранспорта (КАСКО) 19\nПриложение 2\nДоговор страхования № ___",
@@ -81,6 +107,69 @@ class DocumentScope(unittest.TestCase):
 
 
 class ProductScope(unittest.TestCase):
+    def test_kasko_distinguishes_legal_and_accident_references_from_a_second_policy(self):
+        for condition in (
+            "По Федеральному закону № 40-ФЗ «Об\nобязательном страховании гражданской ответственности\n"
+            "владельцев транспортных средств»",
+            "ДТП при отсутствии полиса ОСАГО у виновника события.",
+            "У водителя ТС, признанного виновником ДТП, отсутствует / просрочен\nполис ОСАГО.",
+        ):
+            with self.subTest(condition=condition):
+                kasko = "Полис-оферта КАСКО\n" + condition
+                self.assertEqual(policy_product(policy_with_pages(kasko)), "kasko")
+                for other in ("Полис ОСАГО", "Полис ДМС", "В комплект входит ОСАГО"):
+                    self.assertEqual(policy_product(policy_with_pages(kasko + "\n" + other)), "mixed")
+        self.assertEqual(policy_product(policy_with_pages(
+            "Полис КАСКО на условиях Программы добровольного медицинского страхования.")), "mixed")
+
+    def test_split_policy_number_and_late_bundle(self):
+        policy = "Страховой полис № \nКАСКО Дата заключения\n" + (
+            "Федерального закона от 01.01.2000 № 1-ФЗ «Об\nобязательном страховании гражданской "
+            "ответственности\nвладельцев транспортных средств»")
+        self.assertEqual(policy_product(policy_with_pages(policy)), "kasko")
+        for extra in ("В комплект входит ОСАГО.", "В комплект входят КАСКО и ОСАГО.",
+                      "В комплект входят полисы КАСКО, ДМС."):
+            self.assertEqual(policy_product(policy_with_pages(policy, extra)), "mixed")
+
+    def test_conflicting_registry_identity_cannot_bind_osago_rules_to_kasko(self):
+        policy = policy_with_pages(
+            "Правила добровольного страхования транспортных средств\n"
+            "Применяются правила страхования в редакции 2.",
+            "У водителя ТС, признанного виновником ДТП, отсутствует\nполис ОСАГО, ущерб подтверждён.",
+            "При этом полис КАСКО действует.",
+        )
+        self.assertEqual(policy_product(policy), "kasko")
+        with patch("policy_analysis.analysis.registered_rules") as download, patch(
+            "policy_analysis.analysis.read_uploaded_policy"
+        ) as attachment:
+            self.assertIsNone(read_linked_rules(policy, {}))
+            self.assertIsNone(read_linked_rules(policy, {"rules_document": {}}))
+            download.assert_not_called()
+            attachment.assert_not_called()
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            card = analyze({"mode": "profile"}, Recorder)
+            self.assertIn("вид страхования", card["rules_notice"])
+            self.assertFalse(any("Приложите PDF" in risk["value"] for risk in card["risks"]))
+            result = analyze({"event_id": "accident", "facts": "ДТП"}, Recorder)
+            self.assertFalse(result.get("requires_rules"))
+            self.assertIn("вид страхования", result["message"])
+
+    def test_contract_scope_beyond_header_selects_osago_or_dms(self):
+        contract = "Договор\n" + "Условия заключения договора. " * 55
+        osago = ("1. Страховщик оказывает услуги по страхованию на условиях и в соответствии с Правилами "
+                 "обязательного страхования гражданской ответственности владельцев транспортных средств.")
+        dms = "Приложение 1 к Полису добровольного медицинского страхования № 7"
+        for clause, expected in (
+            (osago, "osago"), (dms, "dms"),
+            ("Лицензия по обязательному страхованию гражданской ответственности.", "unknown"),
+            ("К Правилам медицинского страхования.", "unknown"),
+            ("Страховщик не оказывает услуги по страхованию на условиях и в соответствии с "
+             "Правилами обязательного страхования гражданской ответственности владельцев ТС.", "unknown"),
+        ):
+            with self.subTest(clause=clause):
+                self.assertEqual(policy_product(policy_with_pages(contract, clause)), expected)
+        self.assertEqual(policy_product(policy_with_pages("Полис КАСКО", osago)), "mixed")
+
     def test_conflicting_title_does_not_download_wrong_product(self):
         policy = policy_with_pages("В комплект входит ДМС\nПолис КАСКО\nСтраховщик: Ингосстрах\n"
                                    "Применяются правила страхования в редакции от 13.05.2025.")

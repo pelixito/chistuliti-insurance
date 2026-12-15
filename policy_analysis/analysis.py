@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from policy_analysis.agent.context import definition
 from policy_analysis.agent.acceptance import DATE_QUESTION as ACCEPTANCE_QUESTION, acceptance_followup
-from policy_analysis.agent.product import policy_product
+from policy_analysis.agent.product import product_scope
 from policy_analysis.agent.verdict_agent import TRUSTED_QUESTIONS, clarification_question, run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
@@ -186,7 +186,8 @@ def answer_general_question(facts, model):
 
 
 def read_linked_rules(policy, payload):
-    if policy_product(policy) == "mixed":
+    _, notice = product_scope(policy)
+    if notice:
         return None
     attachment = payload.get("rules_document")
     _, edition = rule_reference(policy)
@@ -223,11 +224,9 @@ def analyze(payload, model_factory):
         try:
             card = profile(policy, rules, model)
             required, edition = rule_reference(policy)
-            if required and not rules and policy_product(policy) == "mixed":
-                card["rules_notice"] = ("В тексте упомянуто несколько видов страхования. "
-                                        "Уточните, какой раздел полиса и какие правила нужно проверить.")
-            elif required and not rules:
-                card["rules_notice"] = (
+            if required and not rules:
+                _, notice = product_scope(policy)
+                card["rules_notice"] = notice or (
                     f"Карточка составлена только по полису. Приложите PDF правил редакции {edition}."
                     if edition else "Карточка составлена только по полису. Редакцию правил установить не удалось."
                 )
@@ -307,7 +306,7 @@ def analyze(payload, model_factory):
     if event_id in SUPPORTED_EVENTS and required_rules and edition is None:
         if followup := acceptance_followup(policy, payload):
             return followup
-    product = policy_product(policy)
+    product, product_notice = product_scope(policy)
     # Событие вроде ДТП само по себе не определяет страховой продукт.
     if product in ("dms", "osago", "mixed") and event_id not in ("document_question", "simulation"):
         event_id = "unclear"
@@ -349,6 +348,8 @@ def analyze(payload, model_factory):
 
     rules = None
     if required_rules:
+        if product_notice:
+            return {"status": "insufficient_evidence", "verdict": None, "message": product_notice}
         if edition is None:
             return {"status": "insufficient_evidence", "verdict": None,
                     "message": "Полис ссылается на правила. По тексту полиса нельзя установить нужную редакцию."}

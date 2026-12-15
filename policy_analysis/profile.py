@@ -5,12 +5,12 @@ import re
 
 from .agent.gigachat import HumanMessage, SystemMessage
 from .agent.acceptance import DATE_HINT, date_condition
-from .agent.product import AUDIT_QUERIES, GENERAL_QUERY, GUIDANCE, policy_product
+from .agent.product import AUDIT_QUERIES, GENERAL_QUERY, GUIDANCE, product_scope
 from .agent.rag import ranked_rule_fragments
 from .agent.review import verify_model_answer
 from .document_questions import _citations, _ranked_fragments
 from .public_rules import known_rules_pdf
-from .registry import _RULES_REFERENCE
+from .registry import _COMPANY_HEADER, _RULES_REFERENCE
 
 _FIELDS = (
     "Страховщик", "Вид страхования", "Объект страхования", "Срок действия",
@@ -67,6 +67,7 @@ _RULE_CHANGE = re.compile(
 )
 
 
+_DRAFT_TITLE = re.compile(r"проект\s+(?:[а-яё-]+\s+)?договора\s+страхования\b", re.I)
 _BLANK_APPENDIX = re.compile(
     r"^\s*(?:\d{1,3}\s+)?(?P<title>приложение\s*№?\s*\d+(?:\.\d+)*\s+"
     r"(?:к\s+правилам[^\n]{1,140}\s+)?"
@@ -82,8 +83,15 @@ def _document_heading(document):
         match = _RULES_HEADING.match(text)
         if known_rules_pdf(document.document_id):
             return "rules", page.page_number, text.splitlines()[0][:256].rstrip()
+        if draft := _DRAFT_TITLE.match(text):
+            return "draft", page.page_number, draft[0]
         # У вырезанного из правил приложения может остаться верхний колонтитул.
-        if form := _BLANK_APPENDIX.match(text[match.end():] if match else text):
+        header, _, body = text.partition("\n")
+        if match:
+            body = text[match.end():]
+        elif not _COMPANY_HEADER.fullmatch(header.strip()):
+            body = text
+        if form := _BLANK_APPENDIX.match(body):
             return "form", page.page_number, form["title"]
         if match and not _SENTENCE_CONTINUATION.match(text, match.end()):
             return "rules", page.page_number, match[0].rstrip()
@@ -101,8 +109,9 @@ def non_personal_card(policy):
     if not heading:
         return None
     kind, page, title = heading
-    if kind == "form":
-        notice = "Загружен бланк договора. По нему нельзя подтвердить выбранные условия."
+    if kind in ("form", "draft"):
+        name = "проект договора" if kind == "draft" else "бланк договора"
+        notice = f"Загружен {name}. По нему нельзя подтвердить выбранные условия."
         action = "Загрузите заполненный индивидуальный полис с перечнем рисков и отметками о выбранных опциях."
     else:
         notice = "Загружены общие правила страхования. По ним нельзя определить ваш набор рисков."
@@ -211,7 +220,7 @@ def _numbers(text):
     return set(_NUMBER.findall(re.sub(r"(?<=\d)\s+(?=\d{3}\b)", "", text)))
 
 
-def _document_hints(policy, rules, sources, fragments):
+def _document_hints(policy, rules, sources, fragments, product_notice):
     """Запросить документ по явной отсылке, не делая выводов о составе покрытия."""
     chosen = any(_CHOSEN_PROGRAM.search(page.text) for page in policy.pages)
     seen = set()
@@ -227,8 +236,9 @@ def _document_hints(policy, rules, sources, fragments):
             continue
         if rules is None and _RULES_REFERENCE.search(fragment.text) and not _NEGATED_RULES.search(fragment.text):
             topic = "rules"
-            action = ("Приложите PDF правил именно той редакции, на которую ссылается полис. "
-                      "По одному полису нельзя проверить все условия этой редакции.")
+            action = product_notice or (
+                "Приложите PDF правил именно той редакции, на которую ссылается полис. "
+                "По одному полису нельзя проверить все условия этой редакции.")
         elif match := _COVERAGE_REFERENCE.search(fragment.text):
             topic = match["kind"].casefold()
             if topic == "программ":
@@ -419,7 +429,7 @@ def profile(policy, rules, model):
                "message": "Не удалось подтвердить условия по тексту документов."}
     fragments = {}
     sources = {}
-    product = policy_product(policy)
+    product, product_notice = product_scope(policy)
     audit = rules is not None and product in ("kasko", "osago", "dms")
     field_labels = _MEDICAL_FIELDS if product == "dms" else _FIELDS
     risk_labels = _MEDICAL_RISKS if product == "dms" else _RISKS
@@ -464,7 +474,8 @@ def profile(policy, rules, model):
     extra = []
     if product in ("kasko", "unknown", "mixed"):
         extra = _rows(list(_fault_exclusions(sources, fragments, risks)), risk_labels, sources, fragments)
-    hints = _rows(list(_document_hints(policy, rules, sources, fragments)), ("Что уточнить",), sources, fragments)
+    suggestions = list(_document_hints(policy, rules, sources, fragments, product_notice))
+    hints = _rows(suggestions, ("Что уточнить",), sources, fragments)
     gaps = []
     if audit:
         # If a signposted override fell outside the context budget, the comparison is incomplete.
