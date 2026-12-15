@@ -263,6 +263,53 @@ class CoverageGapTests(unittest.TestCase):
             rules = policy_with_pages("8. " + self.rules_quote)
             self.assertFalse(profile(policy, rules, Recorder({"coverage_gaps": [gap]}))["risks"])
 
+    def test_option_status_must_be_explicit_and_unconditional(self):
+        rules = policy_with_pages("8. " + self.rules_quote)
+        for text, quote in (
+            ("Опция «Стихия» выбрана без франшизы.", None),
+            ("Опция «Стихия» подключена. Эвакуация не включена.", None),
+            ("Страхователь не отказался от опции «Стихия».", "отказался от опции «Стихия»"),
+            ("Опция «Стихия» без ограничений.", None),
+            ("Опция «Стихия» не выбрана?", "Опция «Стихия» не выбрана"),
+            ("Франшиза не установлена.", None),
+            ("Если опция «Стихия» не выбрана, сообщите об этом.", "опция «Стихия» не выбрана"),
+            ("В случае если опция «Стихия» не выбрана, град исключён.", None),
+        ):
+            with self.subTest(text=text):
+                policy = policy_with_pages("1. КАСКО. " + text)
+                gap = self.gap()
+                gap["policy"]["quote"] = quote or text
+                self.assertFalse(profile(policy, rules, Recorder({"coverage_gaps": [gap]}))["risks"])
+
+    def test_gap_cannot_repurpose_clause_number_predict_outcome_or_change_option(self):
+        policy = policy_with_pages("1. КАСКО. " + self.policy_quote)
+        rules = policy_with_pages("8. " + self.rules_quote)
+        for value in ("Выплата составит 8%.", "Ущерб уменьшится на 8 процентов.",
+                      "Страховщик точно откажет.", "Выплата гарантирована.", "Нужна опция «Стекло»."):
+            with self.subTest(value=value):
+                gap = {**self.gap(), "consequence": value}
+                gap["rules"]["quote"] = "8. " + self.rules_quote
+                self.assertFalse(profile(policy, rules, Recorder({"coverage_gaps": [gap]}))["risks"])
+
+    def test_supported_percentage_and_explicit_decline_are_preserved(self):
+        quote = "Страхователь отказался от опции «Стихия»."
+        limit = "Компенсация до 8 % доступна только с опцией «Стихия»."
+        gap = self.gap()
+        gap["policy"]["quote"] = quote
+        gap["rules"]["quote"] = limit
+        gap["consequence"] = "Компенсация до 8% по этой опции недоступна."
+        card = profile(policy_with_pages("1. КАСКО. " + quote), policy_with_pages("8. " + limit),
+                       Recorder({"coverage_gaps": [gap]}))
+        self.assertEqual(card["risks"][0]["label"], "Пробел покрытия")
+
+    def test_explicit_disabled_status_is_a_limitation(self):
+        gap = self.gap()
+        gap["policy"]["quote"] = "Опция «Стихия» отключена."
+        policy = policy_with_pages("1. КАСКО. " + gap["policy"]["quote"])
+        rules = policy_with_pages("8. " + self.rules_quote)
+        card = profile(policy, rules, Recorder({"coverage_gaps": [gap]}))
+        self.assertEqual([r["label"] for r in card["risks"]], ["Пробел покрытия"])
+
     def test_late_individual_override_is_visible_to_reviewer_who_can_reject_gap(self):
         override = "41. Особые условия. Повреждение от града покрывается и без опции «Стихия»."
         policy = policy_with_pages(

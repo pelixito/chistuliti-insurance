@@ -54,9 +54,24 @@ _OPTION_TERMS = re.compile(r"\bопци\w*\b|дополнительн\w+\s+(?:п
 _GAP_LABEL = "Пробел покрытия"
 _LIMITATION = re.compile(
     r"\b(?:(?:не|нет|только|без|кроме)\b|исключ\w*|отсутств\w*|огранич\w*|"
-    r"отказ\w*|(?:суб)?лимит\w*|франшиз\w*|недоступ\w*|вычерк\w*)", re.I,
+    r"отказ\w*|отключена\b|(?:суб)?лимит\w*|франшиз\w*|недоступ\w*|вычерк\w*)", re.I,
 )
 _OPTION = re.compile(r"""\bопци\w*\s*[«"“']([^»"”'\n]{1,80})[»"”']""", re.I)
+_DECLINED_OPTION = re.compile(
+    _OPTION.pattern + r"\s*[:–—-]?\s*(?:не\s+(?:выбрана|подключена|включена|предусмотрена|действует)|"
+    r"отключена|исключена|отсутствует|нет)\b", re.I,
+)
+_DECLINE_BEFORE_OPTION = re.compile(
+    r"\b(?:отказ(?:ался|алась|ались)?\s+от|без|не\s+(?:выбрана|подключена|включена))\s+"
+    + _OPTION.pattern, re.I,
+)
+_UNCERTAIN_STATUS = re.compile(r"\?|\b(?:если|в\s+случае|при\s+условии|например|не\s+отказ\w*)\b", re.I)
+_PERCENT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:%|процент(?:а|ов)?\b)", re.I)
+_OUTCOME = re.compile(
+    r"\b(?:(?:точно|гарантированно|однозначно)\s+(?:откажут|откажет|выплатят|выплатит)|"
+    r"выплата\s+(?:гарантирована|составит)|гарантирован(?:ная|а)\s+выплата|"
+    r"страховщик\s+(?:откажет|выплатит)|будет\s+отказ)\b", re.I,
+)
 _WITHOUT_OPTION = re.compile(
     r"\b(?:без|независимо\s+от)\s+(?:(?:подключения|выбора|наличия)\s+)?" + _OPTION.pattern, re.I,
 )
@@ -376,6 +391,25 @@ def _rows(items, labels, sources, fragments, *, personal=False):
     return sorted(rows, key=lambda row: labels.index(row["label"]))
 
 
+def _option_evidence(pair, value, policy_text):
+    """Без явного статуса не делаем вывод об отключении именной опции."""
+    policy, rules = (set(_OPTION.findall(text)) for text in pair)
+    if not set(_OPTION.findall(value.casefold())).issubset(policy | rules):
+        return False
+    if not policy and not rules:
+        return True
+    if len(policy) != 1 or (rules and rules != policy):
+        return False
+    declined = set(_DECLINED_OPTION.findall(pair[0]) + _DECLINE_BEFORE_OPTION.findall(pair[0]))
+    if declined != policy:
+        return False
+    # Модель могла убрать из цитаты «если», отрицание или вопросительный знак.
+    for sentence in re.split(r"[.;!]|(?<=\?)", policy_text.casefold()):
+        if _UNCERTAIN_STATUS.search(sentence) and policy.intersection(_OPTION.findall(sentence)):
+            return False
+    return True
+
+
 def _coverage_gaps(items, sources, fragments):
     if not isinstance(items, list):
         return []
@@ -389,7 +423,7 @@ def _coverage_gaps(items, sources, fragments):
         if not all(isinstance(part, str) and part.strip() for part in (consequence, next_step)):
             continue
         value = f"{consequence.strip()} {next_step.strip()}"
-        if len(value) > 350:
+        if len(value) > 350 or _OUTCOME.search(value):
             continue
         citations = []
         for kind in ("policy", "rules"):
@@ -410,8 +444,9 @@ def _coverage_gaps(items, sources, fragments):
         points = set(_RULE_POINT.findall(pair[0]))
         if points and points != {citations[1]["source"]["clause_number"]}:
             continue
-        policy_options, rule_options = (set(_OPTION.findall(text)) for text in pair)
-        if policy_options and rule_options and policy_options != rule_options:
+        if not _option_evidence(pair, value, fragments[item["policy"]["index"]].text):
+            continue
+        if set(_PERCENT.findall(value)) - set().union(*map(_PERCENT.findall, pair)):
             continue
         claim = " ".join(consequence.casefold().split())
         if pair in seen_pairs or claim in seen_consequences or _numbers(value) - set().union(*map(_numbers, pair)):
