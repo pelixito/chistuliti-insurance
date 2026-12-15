@@ -68,6 +68,10 @@ _RULE_CHANGE = re.compile(
 )
 
 
+_OSAGO_REGULATION = re.compile(
+    r"№\s*\d+[-‑–]П\s+(?P<title>Положение\s+О\s+правилах\s+обязательного\s+страхования\s+"
+    r"гражданской\s+ответственности\s+владельцев\s+транспортных\s+средств)\b", re.I,
+)
 _DRAFT_TITLE = re.compile(r"проект\s+(?:[а-яё-]+\s+)?договора\s+страхования\b", re.I)
 _BLANK_APPENDIX = re.compile(
     r"^\s*(?:\d{1,3}\s+)?(?P<title>приложение\s*№?\s*\d+(?:\.\d+)*\s+"
@@ -86,6 +90,12 @@ def _document_heading(document):
             return "rules", page.page_number, text.splitlines()[0][:256].rstrip()
         if draft := _DRAFT_TITLE.match(text):
             return "draft", page.page_number, draft[0]
+        if regulation := _OSAGO_REGULATION.search(text, 0, 800):
+            header = text[:regulation.start()]
+            if re.search(r"\bбанка?\s+россии\b", header, re.I) and not re.search(
+                r"\b(?:полис|договор)\w*\b", header, re.I
+            ):
+                return "rules", page.page_number, regulation["title"]
         # У вырезанного из правил приложения может остаться верхний колонтитул.
         header, _, body = text.partition("\n")
         if match:
@@ -117,6 +127,8 @@ def non_personal_card(policy):
     else:
         notice = "Загружены общие правила страхования. По ним нельзя определить ваш набор рисков."
         action = "Загрузите индивидуальный полис с выбранной программой и перечнем рисков. Приложите правила нужной редакции."
+        if re.match(r"Положение\s+О\s+правилах", title, re.I):
+            action = "Загрузите заполненный полис ОСАГО. По этому документу можно задать вопрос об общих правилах."
     # Заголовок может пересекать границу фрагментов. Цитируем его прямо со страницы.
     # Для интерфейса policy обозначает основной загруженный файл, а не приложение.
     citation = {"role": "basis", "quote": title, "source": {

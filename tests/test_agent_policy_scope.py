@@ -38,6 +38,25 @@ class ArchiveProbe(unittest.TestCase):
 
 
 class DocumentScope(unittest.TestCase):
+    def test_osago_regulation_and_its_blank_appendix_are_not_a_personal_policy(self):
+        title = ("ПОЛОЖЕНИЕ\nО\u00a0правилах обязательного страхования гражданской\n"
+                 "ответственности владельцев транспортных средств")
+        heading = "Вестник Банка России\n25 мая 2023 года № 123-П\n" + title
+        document = policy_with_pages(" ", heading + "\nГлава 1", "Приложение 1\nПолис ОСАГО № ___")
+        self.assertTrue(is_rules_document(document))
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=document):
+            card = analyze({"mode": "profile"}, lambda: self.fail())
+            self.assertEqual(card["fields"], [])
+            hint, = card["risks"]
+            self.assertIn("заполненн", hint["value"])
+            citation, = hint["citations"]
+            self.assertEqual(citation["quote"], title)
+            self.assertEqual(citation["source"]["page"], 2)
+            result = analyze({"facts": "ДТП", "event_id": "accident"}, lambda: self.fail())
+            self.assertIsNone(result["verdict"])
+        for prefix in ("Полис ОСАГО № 123\n", "Договор страхования\n"):
+            self.assertFalse(is_rules_document(policy_with_pages(prefix + heading)))
+
     def test_company_header_and_insurance_draft_stop_personal_analysis(self):
         for prefix, title in (
             ("ООО «СК Пример»\n58\n", "Приложение №8 ОБРАЗЕЦ ДОГОВОРА"),
