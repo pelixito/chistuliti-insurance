@@ -14,6 +14,11 @@ from pypdf import PdfReader
 
 
 PRODUCTS = {"КАСКО": "KASKO", "ОСАГО": "OSAGO", "ДМС": "DMS"}
+PILOT_SOURCES = {
+    "КАСКО": {"kasko-15.pdf", "MAKS-09.24.pdf"},
+    "ОСАГО": {"CBR-2506.pdf"},
+    "ДМС": {"DMS-PUB-01.pdf", "MS-3.pdf"},
+}
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -112,3 +117,20 @@ def test_gold_quotes_are_on_cited_pages_of_the_same_pdfs(packages):
                 ), (product, row[1], quote, pages)
                 checked += 1
         assert checked >= 5, f"No complete set of scenario citations for {product}"
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_pilot_cases_use_their_own_policy_and_rules(packages, product):
+    blind, review = packages
+    inputs = json.loads(blind.read("cases.json"))
+    expected_sources = PILOT_SOURCES[product]
+    for name in expected_sources:
+        assert inputs["sources"][name]["path"] == f"sources/{name}"
+
+    cases = {case["id"]: case for case in inputs["cases"]}
+    for i, row in enumerate(workbook_rows(review, product)[10:15], start=1):
+        case_id = f"{PRODUCTS[product]}-{i:02}"
+        files = cases[case_id]["source_files"]
+        assert len(files) == len(expected_sources) and set(files) == expected_sources, case_id
+        cited_sources = set(re.findall(r"[\w.-]+\.pdf", row[6]))
+        assert cited_sources and cited_sources <= expected_sources, (case_id, cited_sources)
