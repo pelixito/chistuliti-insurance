@@ -138,6 +138,47 @@ class CoverageGapTests(unittest.TestCase):
             "rules": {"index": rules_index, "quote": self.rules_quote},
         }
 
+    def test_exact_rule_reference_survives_a_busy_profile_and_reaches_review(self):
+        body = tuple(f"{i}. Страховая сумма, объект страхования, страховая премия, франшиза."
+                     for i in range(2, 44))
+        rule = "57.2. Расходы возмещаются по согласованию."
+        rules = policy_with_pages(*body, "57.20. Другое условие.", rule)
+        for wording in ("п.57.2 Правил", "пункту 57.2.\nПравил страхования"):
+            reference = "62. Согласно " + wording + " действуют условия программы."
+            policy = policy_with_pages("1. Полис ДМС.", *body, reference)
+            model = Recorder({"fields": [{"label": "Вид страхования", "value": "ДМС",
+                                         "citations": [{"index": 0, "quote": "Полис ДМС."}]}]})
+            profile(policy, rules, model)
+            for items in (model.requests[0]["passages"], model.requests[1]["evidence"]):
+                passages = {(item["kind"], item["text"]) for item in items}
+                self.assertIn(("policy", policy.clause_fragments[-1].text), passages)
+                self.assertIn(("rules", rule), passages)
+                self.assertEqual([p.get("clause_number") for p in items if p["text"] == rule], ["57.2"])
+                self.assertNotIn(("rules", "57.20. Другое условие."), passages)
+
+    def test_ambiguous_or_internal_reference_does_not_prioritize_a_rule(self):
+        body = tuple(f"{i}. Исключения, франшиза, лимиты, срок уведомления." for i in range(2, 44))
+        for reference, numbers in (("п. 57.2 договора", ("57.2",)),
+                                   ("п. 57.2 Правил", ("57.20",)),
+                                   ("п. 57.2 Правил", ("57.2", "57.2"))):
+            policy = policy_with_pages("1. Полис КАСКО. См. " + reference)
+            rules = policy_with_pages(*body, *(f"{n}. Маркер {i}." for i, n in enumerate(numbers)))
+            model = Recorder()
+            profile(policy, rules, model)
+            self.assertFalse(any("Маркер" in p["text"] for p in model.requests[0]["passages"]))
+
+    def test_unrelated_named_option_or_clause_is_not_a_gap_even_when_approved(self):
+        for number, name, accepted in (("8.2", "Стихия", True), ("8.20", "Стихия", False),
+                                       ("8.2", "Стекло", False)):
+            with self.subTest(number=number, name=name):
+                gap = self.gap()
+                gap["policy"]["quote"] = "По п. 8.2 Правил опция «Стихия» не выбрана."
+                gap["rules"]["quote"] = self.rules_quote.replace("Стихия", name)
+                policy = policy_with_pages("1. КАСКО. " + gap["policy"]["quote"])
+                rules = policy_with_pages(number + ". " + gap["rules"]["quote"])
+                card = profile(policy, rules, Recorder({"coverage_gaps": [gap]}))
+                self.assertEqual(any(row["label"] == "Пробел покрытия" for row in card["risks"]), accepted)
+
     def test_analyze_returns_one_gap_with_both_sources_and_action(self):
         from policy_analysis.analysis import analyze
 

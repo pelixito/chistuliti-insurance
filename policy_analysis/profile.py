@@ -66,6 +66,9 @@ _NEGATIVE_COVERAGE = re.compile(
 _RULE_CHANGE = re.compile(
     r"\bв\s+отступление\s+от\s+(?:пункта|п\.)\s*(\d+(?:\.\d+)*)\s+правил\b", re.I,
 )
+_RULE_POINT = re.compile(
+    r"\b(?:п\.|пункт(?:а|у|е|ом)?)\s*(\d+(?:\.\d+)*)\.?\s+правил(?:а|ам|ами|ах)?\b", re.I,
+)
 
 
 _OSAGO_REGULATION = re.compile(
@@ -182,6 +185,8 @@ _GAP_INSTRUCTIONS = """
 Добавляй только при явном индивидуальном условии, которое сужает покрытие,
 доступное на определённых условиях по правилам. Например, риск доступен только с опцией,
 и полис прямо указывает, что эта опция не выбрана. Показывай условие с обеих сторон.
+Сверяй прямые ссылки полиса на пункты правил с clause_number. Совпадение номера
+само по себе не подтверждает ограничение. Для цитат используй только text.
 Молчание, неоднозначность и общее описание опции не подтверждают пробел.
 Учитывай особые условия и исключения из ограничения, не прогнозируй исход страхового случая.
 Не повторяй тот же вывод в risks. Consequence и next_step вместе занимают до 350 символов.
@@ -272,8 +277,32 @@ def _document_hints(policy, rules, sources, fragments, product_notice):
                    "citations": [{"index": index, "quote": fragment.text}]}
 
 
-def _profile_fragments(document, kind, retrieved, labels, product, *, audit=False):
-    selected = _ranked_fragments(document, " ".join(labels))
+def _referenced_fragments(policy, rules):
+    """Резервируем меньше половины лимита каждого документа под однозначные ссылки."""
+    numbers = {}
+    for index, fragment in enumerate(rules.clause_fragments):
+        number = fragment.source.clause_number
+        if number:
+            numbers[number] = index if number not in numbers else None
+    selected = {"policy": {}, "rules": {}}
+    remaining = {"policy": 5500, "rules": 5500}
+    for index, fragment in enumerate(policy.clause_fragments):
+        for number in _RULE_POINT.findall(fragment.text):
+            target = numbers.get(number)
+            if target is None:
+                continue
+            pair = (("policy", index, fragment), ("rules", target, rules.clause_fragments[target]))
+            new = [(kind, i, part) for kind, i, part in pair if i not in selected[kind]]
+            if any(len(selected[kind]) >= 9 or len(part.text) > remaining[kind] for kind, _, part in new):
+                continue
+            for kind, i, part in new:
+                selected[kind][i] = part
+                remaining[kind] -= len(part.text)
+    return selected
+
+
+def _profile_fragments(document, kind, retrieved, labels, product, *, audit=False, priority=None):
+    selected = _ranked_fragments(document, " ".join(labels), priority=priority)
     if kind == "policy":
         for index, fragment in enumerate(document.clause_fragments[:2]):
             if len(fragment.text) <= 1500:
@@ -378,6 +407,12 @@ def _coverage_gaps(items, sources, fragments):
         if len(citations) != 2 or not _LIMITATION.search(citations[0]["quote"]):
             continue
         pair = tuple(" ".join(c["quote"].casefold().split()) for c in citations)
+        points = set(_RULE_POINT.findall(pair[0]))
+        if points and points != {citations[1]["source"]["clause_number"]}:
+            continue
+        policy_options, rule_options = (set(_OPTION.findall(text)) for text in pair)
+        if policy_options and rule_options and policy_options != rule_options:
+            continue
         claim = " ".join(consequence.casefold().split())
         if pair in seen_pairs or claim in seen_consequences or _numbers(value) - set().union(*map(_numbers, pair)):
             continue
@@ -453,23 +488,26 @@ def profile(policy, rules, model):
             if (type(index) is int and 0 <= index < len(rules.clause_fragments)
                     and rules.clause_fragments[index] is fragment):
                 retrieved[index] = fragment
+    priority = _referenced_fragments(policy, rules) if audit else {}
     review_indices = set()
     for document, kind in ((policy, "policy"), (rules, "rules")):
         if document is None:
             continue
         matches = retrieved if kind == "rules" else {}
         labels = field_labels if kind == "policy" else risk_labels
-        selected = _profile_fragments(document, kind, matches, labels, product, audit=audit)
+        paired = priority.get(kind, {})
+        selected = _profile_fragments(document, kind, matches, labels, product, audit=audit, priority=paired)
         for original_index, fragment in sorted(selected.items()):
             index = len(fragments)
             fragments[index] = fragment
             sources[index] = (document, kind)
-            if original_index in matches:
+            if original_index in matches or original_index in paired:
                 review_indices.add(index)
     if not fragments:
         return missing
     payload = {"fields": field_labels, "risks": risk_labels, "passages": [
-        {"index": index, "kind": sources[index][1], "text": fragment.text}
+        {"index": index, "kind": sources[index][1], "text": fragment.text,
+         "clause_number": fragment.source.clause_number}
         for index, fragment in fragments.items()
     ]}
     response = model.invoke([
