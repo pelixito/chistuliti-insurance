@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from policy_analysis.agent.context import definition
 from policy_analysis.agent.acceptance import DATE_QUESTION as ACCEPTANCE_QUESTION, acceptance_followup
 from policy_analysis.agent.product import product_scope
-from policy_analysis.agent.rule_pack import local_links
+from policy_analysis.agent.rule_pack import known_rules_copy, lookup_link
 from policy_analysis.agent.verdict_agent import TRUSTED_QUESTIONS, clarification_question, run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
@@ -188,7 +188,7 @@ def answer_general_question(facts, model):
 
 def read_linked_rules(policy, payload):
     product, notice = product_scope(policy)
-    link = local_links().get(policy.document_id)
+    link = lookup_link(policy)
     if link and link.product != product:
         return None
     if notice and not link:
@@ -214,6 +214,8 @@ def read_linked_rules(policy, payload):
         return None
     if entry and entry.sha256:
         return rules if rules.document_id == entry.sha256 else None
+    if known_rules_copy(rules.document_id):
+        return None
     return rules if matches_rule_edition(rules, edition, policy) else None
 
 
@@ -233,7 +235,7 @@ def analyze(payload, model_factory):
         try:
             card = profile(policy, rules, model)
             required, edition = rule_reference(policy)
-            link = local_links().get(policy.document_id)
+            link = lookup_link(policy)
             if link and rules and not rules.source_url:
                 card["rules_notice"] = f"Для анализа использованы правила {rules.source}."
             elif link and not rules:
@@ -319,7 +321,7 @@ def analyze(payload, model_factory):
         return {"status": "insufficient_evidence", "verdict": None, "citations": hint["citations"],
                 "message": f"{card['rules_notice']} {hint['value']}"}
     required_rules, edition = rule_reference(policy)
-    link = local_links().get(policy.document_id)
+    link = lookup_link(policy)
     if event_id in SUPPORTED_EVENTS and required_rules and edition is None and not link:
         if followup := acceptance_followup(policy, payload):
             return followup

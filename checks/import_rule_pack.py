@@ -9,6 +9,7 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZipFile
 
 from policy_analysis.agent.rule_pack import LINKS, MAX_BYTES, ROOT, RuleLink
+from policy_analysis.registry import normalize_insurer
 
 PRODUCTS = {"КАСКО": "kasko", "ОСАГО": "osago", "ДМС": "dms"}
 
@@ -41,6 +42,16 @@ def install(source, root=ROOT, copies=()):
         rules = {"rules/" + row["Файл"]: row for row in rows}
         if len(rules) != len(rows) or len(archive.namelist()) != len(set(archive.namelist())):
             raise ValueError("Повтор файла в архиве или в rules.csv")
+        references = {}
+        for product in PRODUCTS:
+            sheet = product + "-50.csv"
+            if sheet not in archive.namelist():
+                continue
+            for detail in _table(archive, sheet):
+                if detail["Статус"] == "Проверено":
+                    key = (product, detail["ID полиса"], detail["Файл в rules"])
+                    insurer = normalize_insurer(detail["Страховщик и продукт"].partition("•")[0])
+                    references.setdefault(key, set()).add((insurer, detail["Точная цитата о правилах"]))
         for row in _table(archive, "Реестр-150.csv"):
             if row["Статус"] != "Проверено" or row["Происхождение"] == "Учебный":
                 continue
@@ -60,8 +71,10 @@ def install(source, root=ROOT, copies=()):
             digest = sha256(data).hexdigest()
             if digest != record["SHA-256"].strip().lower():
                 raise ValueError("Контрольная сумма не совпала: " + name)
+            details = references.get((row["Вид"], row["ID"], name), set())
+            insurer, reference = next(iter(details)) if len(details) == 1 else ("", "")
             links[policy_id] = RuleLink(product=PRODUCTS[row["Вид"]], name=name, digest=digest,
-                                        copies=alternatives.get(name, ()))
+                                        copies=alternatives.get(name, ()), insurer=insurer, reference=reference)
             files[digest] = data
     if alternatives.keys() - {link.name for link in links.values()}:
         raise ValueError("Дополнительная копия не относится к подтверждённым правилам")

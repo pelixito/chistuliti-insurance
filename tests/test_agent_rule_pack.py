@@ -10,6 +10,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -27,6 +28,8 @@ def table(rows):
 
 
 class RulePackTests(unittest.TestCase):
+    reference = "Правил страхования транспорта № 72.1 от 27.11.2024"
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.pack = self.root / "source.zip"
@@ -54,8 +57,37 @@ class RulePackTests(unittest.TestCase):
             archive.writestr("rules.csv", table([["Файл", "SHA-256", "ID исходных документов"],
                                                  ["weather.pdf", self.digest, "doc"]]))
             archive.writestr("rules/weather.pdf", self.data)
+            archive.writestr(product + "-50.csv", table([
+                ["ID полиса", "Файл в rules", "Статус", "Страховщик и продукт", "Точная цитата о правилах"],
+                ["doc", "weather.pdf", status, "АО «Пример» • Авто", self.reference],
+            ]))
         self.enterContext(patch("policy_analysis.agent.rule_pack.ROOT", self.root))
         install(self.pack, self.root, copies)
+
+    def test_new_policy_needs_exact_positive_reference_and_one_insurer(self):
+        self.install()
+        text = "Полис КАСКО\nСтраховщик: АО «Пример»\nДоговор заключён на условиях " + self.reference
+        other = replace(policy_with_pages(text.replace("№ 72", "№\n72")), document_id="d" * 64)
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=self.rules):
+            self.assertIs(read_linked_rules(other, {"rules_document": {}}), self.rules)
+            for value in (text.replace("Пример", "Чужой"), text.replace("72.1", "72.10"),
+                          text.replace("2024", "2025"), text.replace("на условиях", "не на условиях"),
+                          text.replace("Договор", "Если договор") + ", укажите это.",
+                          text + " не действует.",
+                          text + "\nПрименяются правила страхования в редакции 5.",
+                          text + "\nСтраховщик: АО «Другой»", text.replace("КАСКО", "ДМС"),
+                          text + "\nДоговор заключён на условиях Правил страхования № 2 от 10.01.2020"):
+                with self.subTest(value=value):
+                    policy = replace(policy_with_pages(value), document_id="e" * 64)
+                    self.assertIsNone(read_linked_rules(policy, {"rules_document": {}}))
+
+    def test_import_preserves_exact_registry_match_for_another_policy(self):
+        self.install()
+        other = replace(self.policy, document_id="d" * 64)
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=self.rules), patch(
+            "policy_analysis.analysis.rule_reference", return_value=(True, "72.1")
+        ), patch("policy_analysis.analysis.exact_entry", return_value=SimpleNamespace(sha256=self.digest)):
+            self.assertIs(read_linked_rules(other, {"rules_document": {}}), self.rules)
 
     def test_profile_links_by_bytes_and_compares_two_sources(self):
         self.install()
