@@ -7,6 +7,7 @@ from .agent.gigachat import HumanMessage, SystemMessage
 from .agent.acceptance import DATE_HINT, date_condition
 from .agent.product import AUDIT_QUERIES, GENERAL_QUERY, GUIDANCE, product_scope
 from .agent.rag import ranked_rule_fragments
+from .agent.rule_pack import known_rules_copy
 from .agent.review import verify_model_answer
 from .document_questions import _citations, _ranked_fragments
 from .public_rules import known_rules_pdf
@@ -81,7 +82,7 @@ def _document_heading(document):
     if page:
         text = page.text.lstrip()
         match = _RULES_HEADING.match(text)
-        if known_rules_pdf(document.document_id):
+        if known_rules_pdf(document.document_id) or known_rules_copy(document.document_id):
             return "rules", page.page_number, text.splitlines()[0][:256].rstrip()
         if draft := _DRAFT_TITLE.match(text):
             return "draft", page.page_number, draft[0]

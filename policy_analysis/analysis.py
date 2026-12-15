@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from policy_analysis.agent.context import definition
 from policy_analysis.agent.acceptance import DATE_QUESTION as ACCEPTANCE_QUESTION, acceptance_followup
 from policy_analysis.agent.product import product_scope
+from policy_analysis.agent.rule_pack import local_links
 from policy_analysis.agent.verdict_agent import TRUSTED_QUESTIONS, clarification_question, run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
@@ -186,17 +187,25 @@ def answer_general_question(facts, model):
 
 
 def read_linked_rules(policy, payload):
-    _, notice = product_scope(policy)
-    if notice:
+    product, notice = product_scope(policy)
+    link = local_links().get(policy.document_id)
+    if link and link.product != product:
+        return None
+    if notice and not link:
         return None
     attachment = payload.get("rules_document")
-    _, edition = rule_reference(policy)
+    if link and attachment is None:
+        return link.load()
     if attachment is None:
+        _, edition = rule_reference(policy)
         return registered_rules(policy, edition) if edition else None
     try:
         rules = read_uploaded_policy(attachment)
     except RequestError as error:
         raise RequestError(error.status, f"Файл правил. {error}") from error
+    if link:
+        return rules if link.accepts(rules.document_id) else None
+    _, edition = rule_reference(policy)
     if edition is None:
         return None
     try:
@@ -224,7 +233,14 @@ def analyze(payload, model_factory):
         try:
             card = profile(policy, rules, model)
             required, edition = rule_reference(policy)
-            if required and not rules:
+            link = local_links().get(policy.document_id)
+            if link and rules:
+                card["rules_notice"] = f"Для анализа использованы правила {rules.source}."
+            elif link:
+                card["rules_notice"] = (
+                    f"Правила не подтверждены. Приложите проверенную копию {link.name} с текстовым слоем."
+                )
+            elif required and not rules:
                 _, notice = product_scope(policy)
                 card["rules_notice"] = notice or (
                     f"Карточка составлена только по полису. Приложите PDF правил редакции {edition}."
@@ -303,7 +319,8 @@ def analyze(payload, model_factory):
         return {"status": "insufficient_evidence", "verdict": None, "citations": hint["citations"],
                 "message": f"{card['rules_notice']} {hint['value']}"}
     required_rules, edition = rule_reference(policy)
-    if event_id in SUPPORTED_EVENTS and required_rules and edition is None:
+    link = local_links().get(policy.document_id)
+    if event_id in SUPPORTED_EVENTS and required_rules and edition is None and not link:
         if followup := acceptance_followup(policy, payload):
             return followup
     product, product_notice = product_scope(policy)
@@ -347,7 +364,12 @@ def analyze(payload, model_factory):
                     "message": "Для этого вида события проверка пока недоступна."}
 
     rules = None
-    if required_rules:
+    if link:
+        rules = read_linked_rules(policy, payload)
+        if rules is None:
+            return {"status": "insufficient_evidence", "verdict": None, "requires_rules": True,
+                    "event_id": event_id, "message": f"Приложите проверенную копию {link.name} с текстовым слоем."}
+    elif required_rules:
         if product_notice:
             return {"status": "insufficient_evidence", "verdict": None, "message": product_notice}
         if edition is None:
