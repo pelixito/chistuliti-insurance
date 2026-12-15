@@ -1,6 +1,7 @@
 """Локальные связи полисов с проверенными копиями публичных правил."""
 
 import logging
+from dataclasses import replace
 from hashlib import sha256
 from typing import Literal
 
@@ -26,15 +27,30 @@ class RuleLink(BaseModel):
     def accepts(self, digest):
         return digest == self.digest or digest in self.copies
 
-    def load(self) -> Policy | None:
+    @property
+    def url(self):
+        return f"/api/verified-rules/{self.digest}.pdf"
+
+    def read_verified(self) -> bytes | None:
         try:
             with (ROOT / (self.digest + ".pdf")).open("rb") as stream:
                 data = stream.read(MAX_BYTES + 1)
             if len(data) <= MAX_BYTES and sha256(data).hexdigest() == self.digest:
-                return read_policy_pdf_bytes(data, self.name)
-        except (OSError, ValueError) as error:
+                return data
+        except OSError as error:
             LOG.warning("Локальная копия правил недоступна: %s", type(error).__name__)
         return None
+
+    def load(self) -> Policy | None:
+        data = self.read_verified()
+        if not data:
+            return None
+        try:
+            document = read_policy_pdf_bytes(data, self.name)
+            return replace(document, source_url=self.url)
+        except ValueError as error:
+            LOG.warning("Не удалось прочитать правила: %s", type(error).__name__)
+            return None
 
 
 LINKS = TypeAdapter(dict[DocumentId, RuleLink])

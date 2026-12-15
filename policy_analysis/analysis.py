@@ -234,9 +234,9 @@ def analyze(payload, model_factory):
             card = profile(policy, rules, model)
             required, edition = rule_reference(policy)
             link = local_links().get(policy.document_id)
-            if link and rules:
+            if link and rules and not rules.source_url:
                 card["rules_notice"] = f"Для анализа использованы правила {rules.source}."
-            elif link:
+            elif link and not rules:
                 card["rules_notice"] = (
                     f"Правила не подтверждены. Приложите проверенную копию {link.name} с текстовым слоем."
                 )

@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 
 from policy_analysis.agent.gigachat import create_model
 from policy_analysis.agent.index_context import DEFAULT_INDEX, using_index
+from policy_analysis.agent.rule_pack import local_links
 from policy_analysis.analysis import MAX_PDF_BYTES, MODEL_TIMEOUT, RequestError, analyze, read_uploaded_policy
 from policy_analysis.paths import GIGACHAT_CA_PATH, RESOURCE_ROOT, STATE_ROOT
 from policy_analysis.rule_index import semantic_search
@@ -135,6 +136,24 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                 token = self.token()
                 user = storage.user(token)
                 self.send_json(200, {"login": user[1], "context": self.session_context(token)} if user else {"login": None})
+            elif self.path.startswith("/api/verified-rules/"):
+                try:
+                    # При открытии цитаты в новой вкладке браузер передаёт только cookie.
+                    self.require_session(bound=False)
+                except RequestError as error:
+                    self.send_json(error.status, {"message": str(error)})
+                    return
+                entry = next((item for item in local_links().values() if item.url == self.path), None)
+                data = entry.read_verified() if entry else None
+                if not data:
+                    self.send_json(404, {"message": "Эта копия правил недоступна."})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
             elif urlsplit(self.path).path == "/api/workspace":
                 try:
                     user = self.require_session()

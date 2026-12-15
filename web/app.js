@@ -938,7 +938,8 @@ byId("auth-form").addEventListener("submit", async event => {
 function openDocument(chat, source = {}, quote = "") {
   if (source.pdf_url) {
     const url = new URL(source.pdf_url, location.origin);
-    if (url.origin === "https://raw.githubusercontent.com" && url.pathname.endsWith(".pdf")) {
+    const localRules = url.origin === location.origin && /^\/api\/verified-rules\/[a-f0-9]{64}\.pdf$/.test(url.pathname);
+    if (localRules || (url.origin === "https://raw.githubusercontent.com" && url.pathname.endsWith(".pdf"))) {
       if (Number.isInteger(source.page)) url.hash = "page=" + source.page;
       window.open(url.href, "_blank", "noopener,noreferrer");
     }

@@ -2,16 +2,20 @@
 
 import csv
 import io
+import json
 import unittest
 from dataclasses import replace
 from hashlib import sha256
+from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
 from unittest.mock import patch
 from zipfile import ZipFile
 
 from policy_analysis.analysis import analyze, read_linked_rules
 from policy_analysis.profile import is_rules_document
+from policy_analysis.web import make_server
 from test_agent_audit import Recorder
 from test_retrieval import policy_with_pages
 
@@ -67,8 +71,38 @@ class RulePackTests(unittest.TestCase):
         self.assertEqual(row["label"], "Пробел покрытия")
         self.assertEqual([c["source"]["document_id"] for c in row["citations"]],
                          [self.policy.document_id, self.digest])
-        self.assertIn("weather.pdf", card["rules_notice"])
+        url = f"/api/verified-rules/{self.digest}.pdf"
+        self.assertEqual(card["public_rules"], {"name": "weather.pdf", "pdf_url": url})
+        self.assertEqual(row["citations"][1]["source"]["pdf_url"], url)
+        self.assertNotIn("pdf_url", row["citations"][0]["source"])
         self.assertTrue(is_rules_document(self.rules))
+
+    def test_only_logged_in_users_can_open_active_intact_rules(self):
+        self.install()
+        server = self.enterContext(make_server(0, database_path=self.root / "account.sqlite"))
+        self.enterContext(patch.object(server.RequestHandlerClass, "log_message"))
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        self.addCleanup(connection.close)
+        path = f"/api/verified-rules/{self.digest}.pdf"
+        connection.request("GET", path)
+        self.assertEqual(connection.getresponse().status, 401)
+        connection.request("POST", "/api/register", json.dumps({"login": "test-pack", "password": "for-test-only"}),
+                           {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        self.assertEqual(response.status, 200)
+        headers = {"Cookie": response.getheader("Set-Cookie").split(";")[0]}
+        connection.request("GET", path, headers=headers)
+        response = connection.getresponse()
+        self.assertEqual(response.getheader("Content-Type"), "application/pdf")
+        self.assertEqual(response.read(), self.data)
+        (self.root / (self.digest + ".pdf")).write_bytes(b"edited")
+        for target in (path, "/api/verified-rules/links.json", "/api/verified-rules/" + "f" * 64 + ".pdf"):
+            connection.request("GET", target, headers=headers)
+            self.assertEqual(connection.getresponse().status, 404)
 
     def test_attachment_uses_approved_copy_and_never_falls_back_to_auto(self):
         alternate = replace(self.rules, document_id="c" * 64, source="full.pdf")
@@ -108,8 +142,9 @@ class RulePackTests(unittest.TestCase):
             "policy_analysis.agent.rule_pack.read_policy_pdf_bytes", return_value=self.rules
         ), patch("policy_analysis.analysis.select_policy_clauses", return_value=[]) as select:
             analyze({"facts": "Град повредил капот.", "event_id": "hail"}, Recorder)
-        self.assertIs(select.call_args_list[0].kwargs["linked_rules"], self.rules)
-        self.assertIs(select.call_args_list[1].args[0], self.rules)
+        linked = select.call_args_list[0].kwargs["linked_rules"]
+        self.assertEqual(linked.document_id, self.digest)
+        self.assertIs(select.call_args_list[1].args[0], linked)
 
     def test_exact_lookup_supports_medical_and_liability_policies(self):
         for product in ("ДМС", "ОСАГО"):
