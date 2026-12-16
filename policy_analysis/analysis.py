@@ -10,6 +10,7 @@ from gigachat.exceptions import RateLimitError, ResponseError
 from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 from pydantic import ValidationError
 
+from policy_analysis.agent.claim_basis import cite_selected_basis, same_definition, selected_basis
 from policy_analysis.agent.context import definition
 from policy_analysis.agent.acceptance import DATE_QUESTION as ACCEPTANCE_QUESTION, acceptance_followup
 from policy_analysis.agent.product import product_scope
@@ -445,8 +446,14 @@ def analyze(payload, model_factory, *, policy_only=False):
                     "message": f"Приложите PDF правил страхования редакции {edition}, на которую ссылается полис."}
 
     clauses = select_policy_clauses(policy, event_id, linked_rules=rules, facts=facts)
+    basis = None
     if rules is not None:
         rule_clauses = select_policy_clauses(rules, event_id, document_kind="rules", facts=facts)
+        if product == "kasko" and not any(clause["kind"] == "coverage" for clause in clauses):
+            basis = selected_basis(policy, rules, event_id)
+            if basis:
+                clauses.insert(0, basis)
+                rule_clauses = [c for c in rule_clauses if not same_definition(c, basis)]
         rule_coverage = [clause for clause in rule_clauses if clause["kind"] == "coverage"]
         if rule_coverage and not any(clause["kind"] == "exclusion" for clause in rule_clauses):
             return with_rule_links({"status": "insufficient_evidence", "verdict": None,
@@ -471,4 +478,6 @@ def analyze(payload, model_factory, *, policy_only=False):
         if model.retryable:
             result.update(retryable=True, message=TEMPORARY_ERROR_MESSAGE)
     answer = attach_citations({"clauses": clauses, "case_facts": case_facts}, result)
+    if basis:
+        cite_selected_basis(answer, basis)
     return with_rule_links({**answer, "event_id": event_id}, rules)
