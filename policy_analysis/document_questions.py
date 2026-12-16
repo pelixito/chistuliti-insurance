@@ -88,6 +88,47 @@ def _terms(text):
     return {word[:5] for word in _WORD.findall(text.casefold().replace("ё", "е"))}
 
 
+_DMS_TERMS = (
+    r"\b(?:мрт|магнитно[-\s]+резонансн\w*)\b",
+    r"\b(?:кт|компьютерн\w+\s+томограф\w*)\b",
+    r"\b(?:узи|ультразвуков\w*)\b",
+    r"\b(?:экг|электрокардиограф\w*)\b",
+    r"\bрентген\w*",
+)
+
+
+def _key_conditions(document, question, product):
+    """Резервируем место для конкретного условия среди общих совпадений по разделам."""
+    patterns = []
+    if product == "dms":
+        patterns.extend(term for term in _DMS_TERMS if re.search(term, question, re.I))
+        if re.search(r"\b(?:самостоятельн\w*|сам[аи]?|верн\w*|возмест\w*|возмещ\w*)\b", question, re.I):
+            patterns.extend((r"\b(?:натуральн|денежн)\w+\s+форм\w*",
+                             r"\bсамостоятельн\w*\b.{0,180}\b(?:оплат|расход|согласован)\w*"))
+        if re.search(r"\b(?:отмен|перен[ео]с|неявк|пропуст)\w*", question, re.I):
+            patterns.append(r"\b(?:отмен\w+\s+(?:визит|при[её]м|запис)|неявк)\w*")
+    elif product == "osago":
+        patterns.extend((r"\bобъект\w*\s+(?:обязательн\w+\s+)?страхован",
+                         r"\bстрахов\w+\s+случа\w+\s+(?:явля|призна)",
+                         r"\bстрахов\w+\s+риску\b.{0,100}\bне\s+относ"))
+        if re.search(r"\b(?:пешеход|сби[лт]|травм|здоровь|пострада)\w*", question, re.I):
+            patterns.extend((r"\bпешеход\w*", r"\bвред\w*\s+здоровью\s+потерпевш"))
+        else:
+            patterns.extend((r"\b(?:иного|другого)\s+транспортного\s+средства",
+                             r"\bвред\w*\b.{0,100}\bуправля\w+\s+(?:им\s+)?транспортн",
+                             r"\bвред\w*\s+имуществу\s+потерпевш"))
+    selected = {}
+    for pattern in patterns:
+        match = re.compile(pattern, re.I | re.S)
+        candidates = [(i, f) for i, f in enumerate(document.clause_fragments) if match.search(f.text)]
+        # Условие программы с названием услуги важнее простого упоминания этой услуги.
+        candidates.sort(key=lambda pair: not re.search(
+            r"\b(?:исключ|не\s+(?:вход|покрыв)|провод|включ|направлен|оплач|согласован|предостав)",
+            pair[1].text, re.I))
+        selected.update(candidates[:2])
+    return selected
+
+
 def _ranked_fragments(policy, question, search_query="", *, priority=None):
     queries = [question]
     if search_query and search_query.casefold() != question.casefold():
@@ -200,13 +241,46 @@ def _citations(policy, fragments, references):
 
 _REFERENCE_ONLY = (
     "Это справочный документ. Метка policy обозначает основной PDF с общими правилами, "
-    "бланком или проектом. Разрешено только объяснение условий без выводов о личном "
-    "покрытии пользователя, выбранных им опциях и исходе его случая."
+    "бланком или проектом. Даже если человек говорит о себе, его факты задают только тему. "
+    "Объясни общую норму в третьем лице: чей вред, при каких условиях, какие ограничения. "
+    "Если норма подтверждена, для её объяснения личный полис не нужен. Не применяй её к человеку, "
+    "не подтверждай факты, наличие полиса, исход, право на выплату или отказ по его случаю. "
+    "Без обращения на «вы», без ответа «да» или «нет» и без уточняющих вопросов."
 )
 _PERSONAL_CLAIM = re.compile(
-    r"\b(?:ваш\w*\s+(?:полис|договор|программ|страховк)\w*|вам\s+(?:выплатят|откажут|возместят)|"
-    r"вы\s+(?:застрахован\w*|получите\s+выплату)|в\s+вашем\s+случае)\b", re.I
+    r"^(?:да|нет)\b|\b(?:вы|вас|вам|вами|ваш\w*|я|мне|меня|мой|мо[еёяи]\w*|"
+    r"в\s+(?:описанн|данн|указанн)\w+\s+(?:ситуаци|случае)\w*|"
+    r"(?:случай|событие)\s+(?:не\s+)?признан\w*\s+страховым|"
+    r"(?:выплата|возмещение)\s+(?:не\s+)?(?:гарантирован|положен|одобрен)\w*)\b", re.I
 )
+
+_SOURCE_IDS = (
+    "Для ссылки предпочтительно выбери один или несколько целых фрагментов по source_id. "
+    'В этом случае вместо citations верни поле "source_ids" со списком строк из passages. '
+    "Сохрани вводную часть перечня и применимый подпункт. Учитывай отрицания и лимиты. "
+    "Только один формат ссылок. В answer дай короткое объяснение без индексов, цитат и служебных полей."
+)
+
+
+def _answer_citations(result, sources, fragments, ids):
+    if "source_ids" not in result:
+        return _citations(sources, fragments, result.get("citations"))
+    selected = result["source_ids"]
+    if "citations" in result or not isinstance(selected, list) or not 1 <= len(selected) <= 8:
+        return []
+    references = {}
+    for key in selected:
+        if not isinstance(key, str) or key not in ids or key in references:
+            return []
+        index = ids[key]
+        fragment = fragments[index]
+        document, _ = sources[index]
+        page = fragment.source.page_number
+        if (fragment.source.document_id != document.document_id or not 1 <= page <= len(document.pages)
+                or document.pages[page - 1].page_number != page or fragment.text not in document.pages[page - 1].text):
+            return []
+        references[key] = {"index": index, "quote": fragment.text}
+    return _citations(sources, fragments, list(references.values()))
 
 
 def _question_draft(model, instructions, data):
@@ -235,11 +309,15 @@ def _question_draft(model, instructions, data):
 def answer_document_question(policy, question, model, *, search_query="", mode="document", rules=None,
                              reference_only=False):
     missing = {"status": "insufficient_evidence", "verdict": None, "message": _NOT_FOUND}
-    fragments = _ranked_fragments(policy, question, search_query)
+    if reference_only:
+        mode = "document"
+    product = policy_product(policy)
+    priority = _key_conditions(policy, question, product)
+    fragments = _ranked_fragments(policy, question, search_query, priority=priority)
     sources = {index: (policy, "policy") for index in fragments}
     if rules is not None:
         offset = len(policy.clause_fragments)
-        hits = ranked_rule_fragments(rules, search_query or question)
+        hits = {**_key_conditions(rules, question, product), **ranked_rule_fragments(rules, search_query or question)}
         selected_rules = _ranked_fragments(rules, question, search_query, priority=hits)
         fragments.update({offset + index: fragment for index, fragment in selected_rules.items()})
         sources.update({offset + index: (rules, "rules") for index in selected_rules})
@@ -253,19 +331,26 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     if mode != "document":
         data["mode"] = mode
     instructions = _SIMULATION_INSTRUCTIONS if mode == "scenario_set" else _INSTRUCTIONS
+    ids = {}
+    if mode != "scenario_set" and (reference_only or product in ("dms", "osago")):
+        instructions += "\n" + _SOURCE_IDS
+        for passage in data["passages"]:
+            prefix = "P" if passage["kind"] == "policy" else "R"
+            passage["source_id"] = prefix + str(passage["index"])
+            ids[passage["source_id"]] = passage["index"]
     if reference_only:
         instructions += "\n" + _REFERENCE_ONLY
         missing["message"] = "Для личного вывода загрузите заполненный полис. По этому PDF можно уточнить общие условия."
-    result = _question_draft(model, instructions + "\n" + GUIDANCE.get(policy_product(policy), ""), data)
+    result = _question_draft(model, instructions + "\n" + GUIDANCE.get(product, ""), data)
     if mode == "scenario_set":
         return _scenario_set(sources, fragments, result, model)
     if not isinstance(result, dict) or result.get("status") != "answered":
         return missing
     answer = result.get("answer")
-    citations = _citations(sources, fragments, result.get("citations"))
+    citations = _answer_citations(result, sources, fragments, ids)
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 6000 or not citations:
         return missing
-    if reference_only and _PERSONAL_CLAIM.search(answer):
+    if reference_only and _PERSONAL_CLAIM.search(answer.strip()):
         return missing
     assertion = _coverage_status(answer)
     evidence = set().union(*(_coverage_status(citation["quote"]) for citation in citations))

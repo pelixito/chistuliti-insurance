@@ -22,7 +22,7 @@ from policy_analysis.document_questions import answer_document_question
 from policy_analysis.agent.review import verify_model_answer
 from policy_analysis.agent.response_json import response_object
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
-from policy_analysis.profile import non_personal_card, profile
+from policy_analysis.profile import is_rules_document, non_personal_card, profile
 from policy_analysis.public_rules import exact_entry, registered_rules, with_rule_links
 from policy_analysis.registry import matches_rule_edition, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
@@ -371,10 +371,15 @@ def analyze(payload, model_factory, *, policy_only=False):
     if policy is None:
         policy = read_uploaded_policy(payload)
     card = non_personal_card(policy)
+    reference_fallback = None
     if event_id not in ("document_question", "simulation") and card:
         hint = card["risks"][0]
-        return {"status": "insufficient_evidence", "verdict": None, "citations": hint["citations"],
-                "message": f"{card['rules_notice']} {hint['value']}"}
+        reference_fallback = {"status": "insufficient_evidence", "verdict": None, "citations": hint["citations"],
+                              "message": f"{card['rules_notice']} {hint['value']}"}
+        if (model is None or not scope or scope[0] != "osago" or not is_rules_document(policy)
+                or event_id not in (*SUPPORTED_EVENTS, "document_case")):
+            return reference_fallback
+        event_id = "document_question"
     required_rules, edition = (False, None) if policy_only else rule_reference(policy)
     link = None if policy_only else lookup_link(policy)
     product, product_notice = scope or product_scope(policy)
@@ -399,6 +404,8 @@ def analyze(payload, model_factory, *, policy_only=False):
                 if event_id != "document_question":
                     options["mode"] = "simulation" if event_id == "simulation" else "case"
                 answer = answer_document_question(policy, facts, model, **options)
+                if reference_fallback and (answer["status"] != "answered" or answer.get("verdict") is not None):
+                    return reference_fallback
             except RequestError:
                 raise
             except Exception as error:

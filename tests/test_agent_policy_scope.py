@@ -38,6 +38,26 @@ class ArchiveProbe(unittest.TestCase):
 
 
 class DocumentScope(unittest.TestCase):
+    def test_free_text_accident_with_osago_regulation_allows_only_general_explanation(self):
+        heading = ("Банк России № 123-П Положение о правилах обязательного страхования "
+                   "гражданской ответственности владельцев транспортных средств")
+        document = policy_with_pages(heading, "Полис ОСАГО № ___")
+        for route in ("accident", "document_case"):
+            for status in ("answered", "insufficient_evidence"):
+                with self.subTest(route=route, status=status), patch(
+                    "policy_analysis.analysis.read_uploaded_policy", return_value=document
+                ), patch("policy_analysis.analysis.answer_document_question",
+                         return_value={"status": status, "verdict": None, "message": "Справка."}) as answer:
+                    reply = analyze({"facts": "Я попал в ДТП. Кто возмещает ущерб?", "pdf_base64": "fixture"},
+                                    lambda: Model([], route))
+                    answer.assert_called_once()
+                    self.assertTrue(answer.call_args.kwargs["reference_only"])
+                    self.assertIsNone(answer.call_args.kwargs["rules"])
+                    self.assertIsNone(reply["verdict"])
+                    self.assertEqual(reply["status"], status)
+                    if status == "insufficient_evidence":
+                        self.assertEqual(reply["citations"][0]["quote"], heading.split("-П ")[1])
+
     def test_osago_regulation_and_its_blank_appendix_are_not_a_personal_policy(self):
         title = ("ПОЛОЖЕНИЕ\nО\u00a0правилах обязательного страхования гражданской\n"
                  "ответственности владельцев транспортных средств")
