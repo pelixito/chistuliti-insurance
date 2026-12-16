@@ -91,7 +91,7 @@ TRUSTED_QUESTIONS = frozenset((
 ))
 
 
-def _clarify_clause(event_id, candidate, hint):
+def _clarify_clause(event_id, candidate, hint, *, linked=False):
     text = " ".join([candidate["quote"], *candidate["continuations"]]).replace("\n", " ")
     topics = [topic for topic in _TOPICS if re.search(topic[0], text, re.I)]
     if topics:
@@ -100,6 +100,11 @@ def _clarify_clause(event_id, candidate, hint):
         return message, question
     if re.search(r"\b(?:ключ(?:и|ей|а|ом|ами)?\b|брелок)", text, re.I):
         return "В этом пункте есть условие о ключах автомобиля.", KEY_QUESTION
+    if candidate["kind"] == "exclusion":
+        return ("Не удалось установить, действует ли это исключение в вашей ситуации. "
+                "Сверьте обстоятельства с приведённым пунктом. Основание для отказа не подтверждено."), None
+    if linked:
+        return "Не удалось подтвердить все условия выбранного риска. Сверьте полис с пунктами правил ниже.", None
     return "Чтобы проверить, подходит ли ваш случай под этот пункт, важны детали.", EVENT_QUESTIONS[event_id]
 
 
@@ -182,7 +187,9 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
             status, question = "unknown", None
             fact = "Не удалось проверить, что вывод основан на вашем описании. Повторите проверку события."
         elif status == "unknown":
-            fact, question = _clarify_clause(event_id, by_index[index], entry.get("question"))
+            linked = any(item["source"].get("document_kind") == "rules"
+                         for item in clauses[index].get("supporting_quotes", []))
+            fact, question = _clarify_clause(event_id, by_index[index], entry.get("question"), linked=linked)
         else:
             question = None
         assessments[index] = {
@@ -253,7 +260,11 @@ def resolve_assessments(clauses, assessments, case_facts, ask_questions):
             if status == "confirmed":
                 return decided("denied", assessment["fact"], clause)
             if status == "unknown":
-                unknown_exclusions.append(insufficient(assessment["fact"], assessment["question"]))
+                pending = insufficient(assessment["fact"], assessment["question"])
+                pending["citations"] = [{"role": "basis", "quote": clause["quote"], "source": clause["source"]}]
+                pending["citations"].extend({"role": "continuation", **item}
+                                             for item in clause.get("supporting_quotes", []))
+                unknown_exclusions.append(pending)
         elif clause["source"].get("document_kind") == "rules":
             continue
         elif status == "unknown":
@@ -268,7 +279,8 @@ def resolve_assessments(clauses, assessments, case_facts, ask_questions):
                 payouts.append(result)
     if payouts and not (unknown_exclusions or denials or missing):
         return payouts[0]
-    missing = unknown_exclusions + missing
+    # Когда есть точный вопрос к исключению, он полезнее общей просьбы сверить текст.
+    missing = sorted(unknown_exclusions, key=lambda item: not item.get("question")) + missing
     if missing:
         result = missing[0]
         if not ask_questions:

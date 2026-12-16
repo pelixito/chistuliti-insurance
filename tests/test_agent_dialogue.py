@@ -24,6 +24,27 @@ class DraftModel(Model):
 
 
 class AgentDialogueTests(unittest.TestCase):
+    def test_unknown_exclusion_without_topic_points_to_clause_instead_of_restarting_event(self):
+        exclusion = "2. ДТП не покрывается на закрытой территории."
+        policy = policy_with_pages("1. ДТП покрывается.", exclusion)
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            result = analyze({"facts": "ДТП, столкнулся с оградой.", "event_id": "accident"},
+                             lambda: Model(["confirmed", "unknown"]))
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertIsNone(result["verdict"])
+        self.assertNotIn("question", result)
+        self.assertIn("исключени", result["message"])
+        self.assertEqual(result["citations"][0]["quote"], exclusion)
+
+    def test_specific_question_for_another_exclusion_comes_first(self):
+        policy = policy_with_pages("1. ДТП не покрывается на закрытой территории.",
+                                   "2. ДТП не покрывается при обоюдной вине.")
+        clauses = select_policy_clauses(policy, "accident")
+        result = run_agent("accident", "ДТП, столкнулся с фургоном.", clauses,
+                           Model(["unknown", "unknown"]), ask_questions=True)
+        self.assertIn("обоюдн", result["question"])
+        self.assertEqual(result["citations"][0]["source"]["clause_number"], "2")
+
     def test_questions_cover_all_events(self):
         self.assertEqual(set(EVENT_QUESTIONS), set(SUPPORTED_EVENTS))
         for question in EVENT_QUESTIONS.values():

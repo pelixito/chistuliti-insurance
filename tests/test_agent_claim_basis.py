@@ -156,6 +156,15 @@ class ClaimBasisTests(unittest.TestCase):
         self.assertEqual(denied["verdict"]["outcome"], "denied")
         self.assertEqual(denied["verdict"]["source"]["clause_number"], "3")
 
+    def test_basis_does_not_replace_a_pending_exclusion_citation(self):
+        result, _ = self.check_case(SELECTION, RULES + "\n7. ДТП не покрывается на закрытой территории.",
+                                    exclusion="unknown")
+        self.assertIsNone(result["verdict"])
+        self.assertNotIn("question", result)
+        self.assertEqual([c["source"]["clause_number"] for c in result["citations"]], ["7", "2", "6.1", "6.1.3"])
+        self.assertTrue(result["citations"][0]["source"]["pdf_url"])
+        self.assertTrue(result["citations"][-1]["source"]["pdf_url"])
+
     def test_general_terms_are_not_lost_when_linking_the_definition(self):
         for term in ("Срок действия полиса с 01.01.2026 по 31.12.2026.",
                      "Срок действия полиса до __.__.____.",

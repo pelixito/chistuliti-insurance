@@ -172,8 +172,9 @@ def cite_selected_basis(answer, basis):
     """Сохранить связку и при уточнении, и если срок или франшиза стали главной цитатой."""
     selection = {"quote": basis["quote"], "source": basis["source"]}
     if answer["status"] == "insufficient_evidence":
-        answer["citations"] = [{"role": "basis", **selection}]
-        answer["citations"].extend({"role": "continuation", **item} for item in basis["supporting_quotes"])
+        citations = answer.setdefault("citations", [])
+        citations.append({"role": "basis", **selection})
+        citations.extend({"role": "continuation", **item} for item in basis["supporting_quotes"])
     elif verdict := answer.get("verdict"):
         primary = {"quote": verdict["quote"], "source": verdict["source"]}
         if primary in basis["supporting_quotes"] and primary != selection:
