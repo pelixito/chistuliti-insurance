@@ -5,7 +5,7 @@ import re
 
 from .agent.gigachat import HumanMessage, SystemMessage
 from .agent.gap_candidates import default_range_gap
-from .agent.card_sources import card_sources, expand_sources
+from .agent.card_sources import card_sources, expand_sources, medical_records
 from .agent.acceptance import DATE_HINT, date_condition
 from .agent.product import AUDIT_QUERIES, GENERAL_QUERY, GUIDANCE, product_scope
 from .agent.rag import ranked_rule_fragments
@@ -31,6 +31,12 @@ _MEDICAL_RISKS = (
     "Исключения", "Франшиза", "Лимиты", "Срок уведомления", "Обязанности", "Особые условия",
     "Согласование услуг", "Перечень клиник", "Направление врача", "Период ожидания",
 )
+_MEDICAL_SOURCES = """
+Если у фрагмента есть source_parts, используй полный ключ нужной части вместе с точкой
+и цифрами после неё. Например, для ключа P3.2 ссылка P3 недействительна.
+Программу, сумму, премию и территорию бери из прямых условий полиса. Не определяй
+срок действия по сроку продления, сроку согласия или незаполненным датам.
+"""
 _COVERAGE_REFERENCE = re.compile(
     r"\b(?:перечень\s+(?:страховых\s+)?рисков|(?:застрахованные|страховые)\s+риски|"
     r"(?:объ[её]м\s+)?(?:страховое\s+)?покрыти[ея]|страховые\s+случаи)\s+"
@@ -356,8 +362,11 @@ def _referenced_fragments(policy, rules):
     return selected
 
 
-def _profile_fragments(document, kind, retrieved, labels, product, *, audit=False, priority=None):
-    selected = _ranked_fragments(document, " ".join(labels), priority=priority)
+def _profile_fragments(document, kind, retrieved, labels, product, *, audit=False, priority=None, records=()):
+    # Прямые записи ДМС используют остаток бюджета после отсылок к правилам.
+    preferred = dict(priority or {})
+    preferred.update({i: document.clause_fragments[i] for i in records})
+    selected = _ranked_fragments(document, " ".join(labels), priority=preferred)
     if kind == "policy":
         for index, fragment in enumerate(document.clause_fragments[:2]):
             if len(fragment.text) <= 1500:
@@ -574,6 +583,8 @@ def profile(policy, rules, model):
                     and rules.clause_fragments[index] is fragment):
                 retrieved[index] = fragment
     priority = _referenced_fragments(policy, rules) if audit else {}
+    records = medical_records(policy) if product == "dms" else {}
+    explicit_fields = []
     review_indices = set()
     for document, kind in ((policy, "policy"), (rules, "rules")):
         if document is None:
@@ -581,11 +592,16 @@ def profile(policy, rules, model):
         matches = retrieved if kind == "rules" else {}
         labels = field_labels if kind == "policy" else risk_labels
         paired = priority.get(kind, {})
-        selected = _profile_fragments(document, kind, matches, labels, product, audit=audit, priority=paired)
+        selected = _profile_fragments(document, kind, matches, labels, product, audit=audit,
+                                      priority=paired, records=records if kind == "policy" else ())
         for original_index, fragment in sorted(selected.items()):
             index = len(fragments)
             fragments[index] = fragment
             sources[index] = (document, kind)
+            if kind == "policy" and original_index in records:
+                record = records[original_index]
+                explicit_fields.append({"label": record["label"], "value": record["value"],
+                                        "citations": [{"index": index, "quote": record["quote"]}]})
             if original_index in matches or original_index in paired:
                 review_indices.add(index)
     if not fragments:
@@ -597,13 +613,15 @@ def profile(policy, rules, model):
         for index, fragment in fragments.items()
     ]}
     response = model.invoke([
-        SystemMessage(content=_INSTRUCTIONS + (_GAP_INSTRUCTIONS if audit else "") + GUIDANCE.get(product, "")),
+        SystemMessage(content=_INSTRUCTIONS + (_GAP_INSTRUCTIONS if audit else "")
+                      + GUIDANCE.get(product, "") + (_MEDICAL_SOURCES if product == "dms" else "")),
         HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
     ])
     draft = response_object(getattr(response, "content", None))
     if draft is None:
         return missing
-    fields = _rows(expand_sources(draft.get("fields"), references), field_labels, sources, fragments, personal=True)
+    proposed = expand_sources(draft.get("fields"), references)
+    fields = _rows(explicit_fields + proposed, field_labels, sources, fragments, personal=True)
     risks = _rows(expand_sources(draft.get("risks"), references), risk_labels, sources, fragments)
     extra = []
     if product in ("kasko", "unknown", "mixed"):
