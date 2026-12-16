@@ -1,10 +1,13 @@
-"""Слепой пилот К5 v2 на локальной модели. Эталоны и внешняя сеть не нужны."""
+"""Слепой пилот К5 v2. Без флагов только проверяет входы на компьютере."""
 
 import argparse
 import base64
 import json
+import os
+import re
 import subprocess
 from collections import Counter
+from contextlib import contextmanager
 from copy import deepcopy
 from functools import lru_cache
 from hashlib import sha256
@@ -13,7 +16,8 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from policy_analysis.analysis import MAX_PDF_BYTES, analyze, read_linked_rules, read_uploaded_policy
-from policy_analysis.paths import PROJECT_ROOT
+from policy_analysis.paths import PROJECT_ROOT, STATE_ROOT
+from policy_analysis.agent.gigachat import DEFAULT_GIGACHAT_BASE_URL, DEFAULT_GIGACHAT_MODEL, HumanMessage, _PERSONAL_DATA
 from policy_analysis.pdf_ingestion import read_policy_pdf_bytes
 from policy_analysis.profile import is_rules_document
 from policy_analysis.agent.product import product_scope
@@ -75,7 +79,74 @@ def check_sources(bundle):
             raise ValueError("Файл правил не принят агентом")
 
 
-def run_batch(bundle, enabled, factory, config):
+_ADDRESS = re.compile(r"\b(?:ул\.|улица\b|кв\.|проспект\b|переулок\b)\s*[^\r\n;]{1,120}", re.I)
+_IDENTIFIERS = re.compile(
+    r"\b(?:[А-ЯЁ]\.\s*){2}\s*[А-ЯЁ][а-яё-]+|"
+    r"\b[А-ЯЁ][а-яё-]+\s+(?:[А-ЯЁ]\.\s*){2}|"
+    r"\b[А-ЯЁ][а-яё-]+\s+[А-ЯЁ][а-яё-]+\s+[А-ЯЁ][а-яё-]+(?:вич|вна|ична)\b|"
+    r"\b(?:[А-ЯЁ]\.\s*){2}|(?<!\d)\d{9,20}(?!\d)|"
+    r"\b[АВЕКМНОРСТУХABEKMHOPCTYX]\s?\d{3}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}\s?\d{2,3}\b|"
+    r"\b[A-HJ-NPR-Z0-9]{17}\b|\b\d{3}[- ]\d{3}[- ]\d{3}[ -]\d\d\b"
+)
+
+
+def _redact(value):
+    if isinstance(value, dict):
+        return {key: _redact(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact(item) for item in value]
+    if isinstance(value, str):
+        masked = _IDENTIFIERS.sub("[скрыто]", _PERSONAL_DATA.sub("[скрыто]", value))
+        return _ADDRESS.sub("[скрыто]", masked)
+    return value
+
+
+class PilotModel:
+    def __init__(self, client):
+        self.client = client
+
+    def invoke(self, messages):
+        safe = []
+        for message in messages:
+            if message.role == "system":
+                safe.append(message)
+                continue
+            try:
+                body = json.loads(message.content)
+            except ValueError:
+                text = _redact(message.content)
+            else:
+                text = json.dumps(_redact(body), ensure_ascii=False)
+            safe.append(HumanMessage(text))
+        return self.client.invoke(safe)
+
+
+def project_models():
+    from dotenv import load_dotenv
+    from policy_analysis.web import web_model
+
+    load_dotenv(STATE_ROOT / ".env")
+    endpoint = os.getenv("GIGACHAT_BASE_URL", "").strip() or DEFAULT_GIGACHAT_BASE_URL
+    if endpoint.rstrip("/") != DEFAULT_GIGACHAT_BASE_URL:
+        raise ValueError("Для пилота разрешён только стандартный адрес GigaChat")
+    name = os.getenv("GIGACHAT_MODEL", "").strip() or DEFAULT_GIGACHAT_MODEL
+    settings = {"engine": "GigaChat", "temperature": 0, "max_tokens": 4000,
+                "masking": "v2", "profile_timeout": 35, "answer_timeout": 8}
+    web_model()  # Проверка настроек до начала обеих серий, без вызова API.
+    return name, settings, lambda: PilotModel(web_model()), lambda: PilotModel(web_model(timeout=35))
+
+
+@contextmanager
+def models(args):
+    if args.gigachat:
+        yield project_models()
+    else:
+        from checks.k5_local_model import local_model
+        with local_model(args.model) as model:
+            yield model.name, model.settings, lambda: model, lambda: model
+
+
+def run_batch(bundle, enabled, factory, config, *, profile_factory=None):
     inputs, template, documents = bundle
     result = deepcopy(template)
     result.update(configuration=config, auditor_enabled=enabled)
@@ -89,7 +160,8 @@ def run_batch(bundle, enabled, factory, config):
         row.update(response=None, error=None)
         try:
             if names[0] not in profiles:
-                profiles[names[0]] = analyze({**payload, "mode": "profile"}, factory, policy_only=not enabled)
+                profiles[names[0]] = analyze({**payload, "mode": "profile"}, profile_factory or factory,
+                                             policy_only=not enabled)
             card = profiles[names[0]]
             answer = analyze({**payload, "facts": facts}, factory, policy_only=not enabled)
             row["response"] = {"input": facts, "answer": answer, "profile": card,
@@ -120,11 +192,13 @@ def revision():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    parser.add_argument("--model", help="Точное имя уже установленной модели Ollama")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--gigachat", action="store_true", help="Отправить проверенные обезличенные данные в GigaChat")
+    group.add_argument("--model", help="Диагностика на установленной модели Ollama")
     parser.add_argument("--output", type=Path, help="Новая папка для результатов")
     args = parser.parse_args()
-    if bool(args.model) != bool(args.output):
-        parser.error("Укажите --model и --output вместе")
+    if bool(args.model or args.gigachat) != bool(args.output):
+        parser.error("Для прогона укажите модель и --output вместе")
     if args.output and args.output.exists():
         parser.error("Каталог уже существует")
     bundle = load_pack(args.archive)
@@ -132,19 +206,18 @@ def main():
     with patch("policy_analysis.analysis.read_policy_pdf_bytes", lru_cache(5)(read_policy_pdf_bytes)):
         check_sources(bundle)
         print("Проверены 15 случаев, 5 PDF, 2 пары, 1 комплект общих правил.", flush=True)
-        if not args.model:
+        if not args.output:
             return
-        from checks.k5_local_model import local_model
-
         commit = revision()
-        with local_model(args.model) as model:
-            config = {"commit": commit, "model": model.name,
+        with models(args) as (name, settings, factory, profile_factory):
+            config = {"commit": commit, "model": name,
                       "rules_corpus": {name: info["sha256"] for name, info in bundle[0]["sources"].items()},
-                      "other_settings": {**model.settings, "input_version": VERSION, "mode": "batch",
+                      "other_settings": {**settings, "input_version": VERSION, "mode": "batch",
                                          "cases_sha256": sha256(json.dumps(bundle[0], sort_keys=True).encode()).hexdigest(),
                                          "baseline": "Только основной PDF, отдельного поиска пробелов нет",
                                          "osago": "Справочный комплект в обоих режимах, выданного полиса нет"}}
-            runs = [run_batch(bundle, enabled, lambda: model, config) for enabled in (False, True)]
+            runs = [run_batch(bundle, enabled, factory, config, profile_factory=profile_factory)
+                    for enabled in (False, True)]
         if revision() != commit:
             raise RuntimeError("Сборка изменилась во время сравнения")
         save_results(args.output, *runs)

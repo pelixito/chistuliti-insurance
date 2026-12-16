@@ -14,6 +14,42 @@ from test_agent_audit import Recorder
 from test_retrieval import policy_with_pages
 
 
+class ProjectModel(unittest.TestCase):
+    def test_masking_applies_to_questions_and_nested_passages_without_modifying_input(self):
+        from checks.k5_pilot import PilotModel
+        from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
+        example = ("Пункт 7.5. Цена 10 000 руб. И.И. Тестов, Тестов И. И. 12345678900\n"
+                   "Тестова Анна Ивановна. +7 (999) 111-22-33. test@example.org. "
+                   "VIN ABCDEFGH123456789. Паспорт 11 22 333444. ул. Примерная, д. 2, кв. 8")
+        raw = json.dumps({"passages": [{"text": example}]}, ensure_ascii=False)
+        client = Mock()
+        messages = [SystemMessage("Инструкция"), HumanMessage(raw), HumanMessage(example)]
+        PilotModel(client).invoke(messages)
+        sent = client.invoke.call_args.args[0]
+        self.assertEqual(messages[1].content, raw)
+        self.assertEqual(sent[0], messages[0])
+        self.assertEqual(json.loads(sent[1].content)["passages"][0]["text"], sent[2].content)
+        for sample in ("Тестов", "999", "12345678900", "example.org", "ABCDEFGH", "333444", "Примерная"):
+            self.assertNotIn(sample, sent[2].content)
+        self.assertIn("Пункт 7.5. Цена 10 000 руб.", sent[2].content)
+
+    def test_project_uses_same_factories_as_the_site_and_refuses_other_endpoints(self):
+        from checks.k5_pilot import project_models
+        with patch("policy_analysis.web.web_model") as create, patch("dotenv.load_dotenv"):
+            with patch.dict("os.environ", {"GIGACHAT_BASE_URL": "https://example.test"}):
+                with self.assertRaises(ValueError):
+                    project_models()
+            create.assert_not_called()
+            with patch.dict("os.environ", {"GIGACHAT_BASE_URL": ""}):
+                name, settings, factory, card_factory = project_models()
+                self.assertIn("GigaChat", name)
+                self.assertNotIn("credentials", str(settings).lower())
+                factory()
+                create.assert_called_with()
+                card_factory()
+                create.assert_called_with(timeout=35)
+
+
 class OfflineModel(unittest.TestCase):
     def test_local_format_allows_empty_findings_and_no_answer(self):
         from checks.k5_local_model import response_format
