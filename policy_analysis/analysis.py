@@ -14,6 +14,7 @@ from policy_analysis.agent.claim_basis import cite_selected_basis, same_definiti
 from policy_analysis.agent.context import definition, incident_reported
 from policy_analysis.agent.gap_candidates import intentional_damage, reviewed_event_scope
 from policy_analysis.agent.kasko_conditions import apply_kasko_conditions
+from policy_analysis.agent.kasko_scope_verdict import reviewed_scope_verdict
 from policy_analysis.agent.acceptance import DATE_QUESTION as ACCEPTANCE_QUESTION, acceptance_followup
 from policy_analysis.agent.product import product_scope
 from policy_analysis.agent.rule_pack import known_rules_copy, lookup_link
@@ -487,7 +488,21 @@ def analyze(payload, model_factory, *, policy_only=False):
         model = WebModel(model_factory())
     model.stage = "вердикт или проверка фактов"
     case_facts = read_case_facts(payload["facts"], payload.get("clarifications", []))
-    if clauses:
+    scope_result = None
+    if compare_scope and not any(c["kind"] == "coverage" for c in clauses):
+        model.stage = "проверка выбранного покрытия"
+        try:
+            scope_result = reviewed_scope_verdict(policy, rules, event_id, facts, model, case_facts)
+        except Exception as error:
+            LOG.warning("Проверка выбранного покрытия не завершена: %s", type(error).__name__)
+            scope_result = {"status": "insufficient_evidence", "verdict": None,
+                            "message": "Не удалось проверить границы покрытия. Повторите проверку позже."}
+        model.stage = "вердикт или проверка фактов"
+    if scope_result is not None:
+        if scope_result["status"] == "decided":
+            return with_rule_links({**scope_result, "event_id": event_id}, rules)
+        result = scope_result
+    elif clauses:
         result = run_agent(event_id, facts, clauses, model, ask_questions=True, case_facts=case_facts)
     if (compare_scope and result["status"] == "insufficient_evidence"
             and (not result.get("question") or (event_id != "hail" and not any(
