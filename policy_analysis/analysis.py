@@ -12,7 +12,8 @@ from pydantic import ValidationError
 
 from policy_analysis.agent.claim_basis import cite_selected_basis, same_definition, selected_basis
 from policy_analysis.agent.context import definition, incident_reported
-from policy_analysis.agent.gap_candidates import reviewed_hail_gap
+from policy_analysis.agent.gap_candidates import intentional_damage, reviewed_event_scope
+from policy_analysis.agent.kasko_conditions import apply_kasko_conditions
 from policy_analysis.agent.acceptance import DATE_QUESTION as ACCEPTANCE_QUESTION, acceptance_followup
 from policy_analysis.agent.product import product_scope
 from policy_analysis.agent.rule_pack import known_rules_copy, lookup_link
@@ -473,12 +474,14 @@ def analyze(payload, model_factory, *, policy_only=False):
                 if clause["kind"] == "coverage":
                     clause["coverage_conflict"] = True
         clauses.extend(rule_clauses)
-    hail_comparison = (product == "kasko" and rules is not None and event_id == "hail"
-                       and incident_reported(event_id, facts))
+    if product == "kasko" and event_id in ("accident", "parking"):
+        apply_kasko_conditions(policy, clauses, event_id, facts)
+    compare_scope = (product == "kasko" and rules is not None and event_id in ("hail", "theft", "vandalism")
+                     and (incident_reported(event_id, facts) or (event_id == "vandalism" and intentional_damage(facts))))
     if not clauses:
         result = {"status": "insufficient_evidence", "verdict": None, "event_id": event_id,
                   "message": "В этом PDF не найдены условия для описанного события."}
-        if not hail_comparison:
+        if not compare_scope:
             return result
     if model is None:
         model = WebModel(model_factory())
@@ -486,12 +489,13 @@ def analyze(payload, model_factory, *, policy_only=False):
     case_facts = read_case_facts(payload["facts"], payload.get("clarifications", []))
     if clauses:
         result = run_agent(event_id, facts, clauses, model, ask_questions=True, case_facts=case_facts)
-    if (hail_comparison
-            and result["status"] == "insufficient_evidence" and not result.get("question")
+    if (compare_scope and result["status"] == "insufficient_evidence"
+            and (not result.get("question") or (event_id != "hail" and not any(
+                c["kind"] == "coverage" and c["source"].get("document_kind") == "policy" for c in clauses)))
             and monotonic() + model.timeout <= model.deadline):
         model.stage = "проверка границ выбранного риска"
         try:
-            result = reviewed_hail_gap(policy, rules, model) or result
+            result = reviewed_event_scope(policy, rules, model, event_id) or result
         except Exception as error:
             LOG.warning("Дополнительная проверка не завершена: %s", type(error).__name__)
     if result["status"] == "error":

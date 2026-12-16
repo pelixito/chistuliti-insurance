@@ -8,6 +8,7 @@ from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 
 from policy_analysis.retrieval import user_statements
 from .context import incident_reported
+from .kasko_conditions import LOCATION, PARTICIPANTS
 from policy_analysis.conditions import DATE_QUESTION, LOSS_QUESTION, read_case_facts
 
 from .clause_explain import validate_clause
@@ -88,7 +89,7 @@ _TOPICS = (
 KEY_QUESTION = "Что произошло с комплектами ключей от автомобиля?"
 INCIDENT_QUESTION = "Что именно произошло с автомобилем?"
 TRUSTED_QUESTIONS = frozenset((
-    DATE_QUESTION, LOSS_QUESTION, KEY_QUESTION, INCIDENT_QUESTION,
+    DATE_QUESTION, LOSS_QUESTION, KEY_QUESTION, INCIDENT_QUESTION, PARTICIPANTS, LOCATION,
     *EVENT_QUESTIONS.values(), *(topic[2] for topic in _TOPICS),
 ))
 
@@ -255,6 +256,13 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
         }
     if assessments.keys() != expected:
         raise ValueError("Оценка нужна для каждого условия")
+    for index in indices:
+        clause = clauses[index]
+        if condition := clause.get("condition_assessment"):
+            assessments[index] = condition
+        elif clause.get("mixed_conditions"):
+            assessments[index] = {"status": "unknown", "evidence": None, "question": None,
+                                  "fact": "Проверьте остальные пункты перечня исключений."}
     resolved = {index: item for index, item in assessments.items() if item["status"] != "unknown"}
     if not resolved:
         return assessments

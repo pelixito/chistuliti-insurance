@@ -29,7 +29,7 @@ class RangeAudit(unittest.TestCase):
         with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), patch(
             "policy_analysis.analysis.lookup_link", return_value=SimpleNamespace(
                 product="kasko", name="Правила", load=lambda: rules)
-        ), patch("policy_analysis.analysis.reviewed_hail_gap") as review:
+        ), patch("policy_analysis.analysis.reviewed_event_scope") as review:
             answer = analyze({"facts": "Град повредил крышу во время соревнований.", "event_id": "hail"},
                              lambda: Model(["confirmed"]))
         self.assertEqual(answer["verdict"]["outcome"], "denied")
