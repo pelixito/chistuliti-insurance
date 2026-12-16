@@ -6,6 +6,7 @@ from time import monotonic
 
 from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 
+from .agent import osago_reference
 from .agent.rag import ranked_rule_fragments
 from .agent.product import GUIDANCE, policy_product
 from .agent.response_json import response_object
@@ -326,6 +327,11 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
         mode = "document"
     product = policy_product(policy)
     priority = _key_conditions(policy, question, product)
+    osago_rules = reference_only and product == "osago"
+    if osago_rules:
+        rules = None
+        conditions, parents = osago_reference.reference_conditions(policy)
+        priority = {**conditions, **priority}
     fragments = _ranked_fragments(policy, question, search_query, priority=priority)
     sources = {index: (policy, "policy") for index in fragments}
     if rules is not None:
@@ -354,6 +360,9 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     elif mode != "scenario_set":
         instructions += _QUOTE_FORMAT
     if reference_only:
+        if osago_rules:
+            instructions = osago_reference.INSTRUCTIONS
+            data["question"] = osago_reference.reference_question(question)
         instructions += "\n" + _REFERENCE_ONLY
         missing["message"] = "Для личного вывода загрузите заполненный полис. По этому PDF можно уточнить общие условия."
     result = _question_draft(model, instructions + "\n" + GUIDANCE.get(product, ""), data)
@@ -365,6 +374,15 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     citations = _answer_citations(result, sources, fragments, ids)
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 6000 or not citations:
         return missing
+    if osago_rules:
+        extra = osago_reference.complete_sources(citations, parents, ids)
+        if extra is None or len(citations) + len(extra) > 8:
+            return missing
+        if extra:
+            headings = _answer_citations({"source_ids": extra}, sources, fragments, ids)
+            if not headings:
+                return missing
+            citations = headings + citations
     if ids and _PROMISED_OUTCOME.search(answer):
         return missing
     if reference_only and _PERSONAL_CLAIM.search(answer.strip()):
@@ -381,7 +399,7 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     if mode == "case":
         if followup := clarification_question(result.get("question")):
             reply["question"] = followup
-    review_question = _REFERENCE_ONLY + "\n" + question if reference_only else question
+    review_question = _REFERENCE_ONLY + "\n" + data["question"] if reference_only else question
     if not verify_model_answer(model, review_question, {"answer": reply["message"], "question": reply.get("question")},
                                passages=[{"kind": c["source"]["document_kind"], "text": c["quote"]}
                                          for c in citations]):
