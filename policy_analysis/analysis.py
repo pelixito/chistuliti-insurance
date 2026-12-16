@@ -127,11 +127,39 @@ def conversation_facts(payload):
     return "\n\n".join(parts)
 
 
-def classify_request(facts, model):
-    reply = model.invoke([SystemMessage(content=REQUEST_INSTRUCTIONS), HumanMessage(content=facts)])
+_PRODUCT_NAMES = {"dms": "ДМС", "osago": "ОСАГО", "kasko": "КАСКО", "mixed": "несколько видов страхования"}
+_PRODUCT_QUESTIONS = {
+    "dms": "Какую медицинскую услугу вы хотите проверить по программе ДМС?",
+    "osago": "Чей ущерб вы хотите проверить и что именно пострадало?",
+    "mixed": "Какой вид страхования и раздел договора нужно проверить?",
+}
+
+
+def classify_request(facts, model, *, product=None):
+    instructions = REQUEST_INSTRUCTIONS
+    if product in _PRODUCT_NAMES:
+        instructions += "\nВид документа по тексту PDF — " + _PRODUCT_NAMES[product] + "."
+        if product in _PRODUCT_QUESTIONS:
+            instructions += (
+                " Добавляется допустимый event_id document_case. Выбирай document_case, когда "
+                "человек описывает личную ситуацию и просит применить к ней условия документа. "
+                "Для справки о порядке и условиях выбирай document_question. Упоминание слова "
+                "«страхование» не обязательно. Учитывай уже данные ответы на уточнения."
+            )
+        if product == "dms":
+            instructions += (
+                " Оплата медицинских услуг, визиты и их отмена, направление, согласование, "
+                "выбор клиники и лимиты относятся к программе ДМС. Для просьбы поставить диагноз, "
+                "назначить лечение или выполнить постороннее задание выбирай out_of_scope."
+            )
+        elif product == "osago":
+            instructions += " Различай ответственность за вред другим людям и ущерб собственному автомобилю."
+    reply = model.invoke([SystemMessage(content=instructions), HumanMessage(content=facts)])
     result = json.loads(reply.content)
     event_id = result["event_id"]
-    if event_id not in (*SUPPORTED_EVENTS, "unclear", "unsupported", "document_question", "simulation", "general_question", "out_of_scope", "ambiguous_topic"):
+    routes = (*SUPPORTED_EVENTS, "unclear", "unsupported", "document_question", "simulation",
+              "general_question", "out_of_scope", "ambiguous_topic")
+    if event_id not in routes and not (event_id == "document_case" and product in _PRODUCT_QUESTIONS):
         raise ValueError("Неизвестный тип события")
     search_query = result.get("search_query")
     search_query = " ".join(search_query.split()) if isinstance(search_query, str) else ""
@@ -265,7 +293,7 @@ def analyze(payload, model_factory, *, policy_only=False):
         turns = payload["clarifications"]
         last = turns[-1]
         explanation = definition(last["answer"])
-        if explanation and last["question"].strip() in TRUSTED_QUESTIONS | {ACCEPTANCE_QUESTION}:
+        if explanation and last["question"].strip() in TRUSTED_QUESTIONS | {ACCEPTANCE_QUESTION, *_PRODUCT_QUESTIONS.values()}:
             return {"status": "answered", "verdict": None, "event_id": event_id,
                     "message": explanation + " Вернёмся к вашему случаю.",
                     "question": last["question"].strip()}
@@ -294,10 +322,15 @@ def analyze(payload, model_factory, *, policy_only=False):
     if general and "pdf_base64" in payload:
         raise RequestError(400, "Для вопросов по PDF используйте чат с полисом.")
     model = None
+    policy = None
+    scope = None
     if event_id is None or general:
+        if not general and "pdf_base64" in payload:
+            policy = read_uploaded_policy(payload)
+            scope = product_scope(policy)
         model = WebModel(model_factory())
         try:
-            event_id, search_query = classify_request(facts, model)
+            event_id, search_query = classify_request(facts, model, product=scope[0] if scope else None)
         except Exception as error:
             LOG.warning("Запрос не классифицирован: %s", type(error).__name__)
             if model.retryable:
@@ -321,28 +354,33 @@ def analyze(payload, model_factory, *, policy_only=False):
         if event_id in ("general_question", "ambiguous_topic"):
             event_id = "document_question"
 
-    policy = read_uploaded_policy(payload)
-    if event_id not in ("document_question", "simulation") and (card := non_personal_card(policy)):
+    if policy is None:
+        policy = read_uploaded_policy(payload)
+    card = non_personal_card(policy)
+    if event_id not in ("document_question", "simulation") and card:
         hint = card["risks"][0]
         return {"status": "insufficient_evidence", "verdict": None, "citations": hint["citations"],
                 "message": f"{card['rules_notice']} {hint['value']}"}
     required_rules, edition = (False, None) if policy_only else rule_reference(policy)
     link = None if policy_only else lookup_link(policy)
-    if event_id in SUPPORTED_EVENTS and required_rules and edition is None and not link:
-        if followup := acceptance_followup(policy, payload):
-            return followup
-    product, product_notice = product_scope(policy)
+    product, product_notice = scope or product_scope(policy)
     # Событие вроде ДТП само по себе не определяет страховой продукт.
-    if product in ("dms", "osago", "mixed") and event_id not in ("document_question", "simulation"):
-        event_id = "unclear"
+    if product in _PRODUCT_QUESTIONS and event_id not in ("document_question", "simulation"):
+        if event_id != "unclear":
+            event_id = "document_case"
         if model is None:
             model = WebModel(model_factory())
             search_query = ""
+    if event_id in SUPPORTED_EVENTS and required_rules and edition is None and not link:
+        if followup := acceptance_followup(policy, payload):
+            return followup
     if model is not None:
-        if event_id in ("document_question", "simulation", "unclear", "unsupported"):
+        if event_id in ("document_question", "document_case", "simulation", "unclear", "unsupported"):
             model.stage = "ответ по договору"
             try:
-                options = {"search_query": search_query, "rules": resolve_rules(policy)}
+                options = {"search_query": search_query, "rules": None if card else resolve_rules(policy)}
+                if card:
+                    options["reference_only"] = True
                 if event_id != "document_question":
                     options["mode"] = "simulation" if event_id == "simulation" else "case"
                 answer = answer_document_question(policy, facts, model, **options)
@@ -355,14 +393,15 @@ def analyze(payload, model_factory, *, policy_only=False):
                             "message": TEMPORARY_ERROR_MESSAGE}
                 return {"status": "error", "verdict": None,
                         "message": "Не удалось получить ответ по договору. Попробуйте переформулировать вопрос."}
+            if answer.get("question") and any(
+                turn["question"].strip().casefold() == answer["question"].strip().casefold()
+                for turn in payload.get("clarifications", [])
+            ):
+                answer.pop("question")
             if event_id in ("document_question", "simulation") or answer["status"] == "answered" or answer.get("question"):
                 return with_rule_links(answer, options["rules"])
-        if event_id == "unclear":
-            question = {
-                "dms": "Какую медицинскую услугу вы хотите проверить по программе ДМС?",
-                "osago": "Чей ущерб вы хотите проверить и что именно пострадало?",
-                "mixed": "Какой вид страхования и раздел договора вы хотите проверить?",
-            }.get(product, "Что именно произошло с автомобилем?")
+        if event_id in ("unclear", "document_case"):
+            question = _PRODUCT_QUESTIONS.get(product, "Что именно произошло с автомобилем?")
             if any(turn["question"].strip() == question for turn in payload.get("clarifications", [])):
                 return {"status": "insufficient_evidence", "verdict": None,
                         "message": "По этим сведениям и пунктам документа подтвердить покрытие пока не удалось."}

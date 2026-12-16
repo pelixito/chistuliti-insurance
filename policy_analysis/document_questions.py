@@ -196,7 +196,19 @@ def _citations(policy, fragments, references):
     return citations
 
 
-def answer_document_question(policy, question, model, *, search_query="", mode="document", rules=None):
+_REFERENCE_ONLY = (
+    "Это справочный документ. Метка policy обозначает основной PDF с общими правилами, "
+    "бланком или проектом. Разрешено только объяснение условий без выводов о личном "
+    "покрытии пользователя, выбранных им опциях и исходе его случая."
+)
+_PERSONAL_CLAIM = re.compile(
+    r"\b(?:ваш\w*\s+(?:полис|договор|программ|страховк)\w*|вам\s+(?:выплатят|откажут|возместят)|"
+    r"вы\s+(?:застрахован\w*|получите\s+выплату)|в\s+вашем\s+случае)\b", re.I
+)
+
+
+def answer_document_question(policy, question, model, *, search_query="", mode="document", rules=None,
+                             reference_only=False):
     missing = {"status": "insufficient_evidence", "verdict": None, "message": _NOT_FOUND}
     fragments = _ranked_fragments(policy, question, search_query)
     sources = {index: (policy, "policy") for index in fragments}
@@ -216,6 +228,9 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     if mode != "document":
         data["mode"] = mode
     instructions = _SIMULATION_INSTRUCTIONS if mode == "scenario_set" else _INSTRUCTIONS
+    if reference_only:
+        instructions += "\n" + _REFERENCE_ONLY
+        missing["message"] = "Для личного вывода загрузите заполненный полис. По этому PDF можно уточнить общие условия."
     response = model.invoke([
         SystemMessage(content=instructions + "\n" + GUIDANCE.get(policy_product(policy), "")),
         HumanMessage(content=json.dumps(data, ensure_ascii=False)),
@@ -229,6 +244,8 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     citations = _citations(sources, fragments, result.get("citations"))
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 6000 or not citations:
         return missing
+    if reference_only and _PERSONAL_CLAIM.search(answer):
+        return missing
     assertion = _coverage_status(answer)
     evidence = set().union(*(_coverage_status(citation["quote"]) for citation in citations))
     if len(assertion) == len(evidence) == 1 and assertion != evidence:
@@ -241,10 +258,13 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     if mode == "case":
         if followup := clarification_question(result.get("question")):
             reply["question"] = followup
-    if not verify_model_answer(model, question, {"answer": reply["message"], "question": reply.get("question")},
+    review_question = _REFERENCE_ONLY + "\n" + question if reference_only else question
+    if not verify_model_answer(model, review_question, {"answer": reply["message"], "question": reply.get("question")},
                                passages=[{"kind": c["source"]["document_kind"], "text": c["quote"]}
                                          for c in citations]):
         return missing
+    if reference_only:
+        reply["message"] = "Это справка по общим условиям документа. Личный полис не проверен.\n" + reply["message"]
     return reply
 
 

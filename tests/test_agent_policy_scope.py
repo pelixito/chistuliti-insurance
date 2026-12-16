@@ -126,6 +126,85 @@ class DocumentScope(unittest.TestCase):
 
 
 class ProductScope(unittest.TestCase):
+    def test_classifier_knows_medical_context_without_reading_passages_into_its_prompt(self):
+        question = "Нужно согласовать обследование заранее?"
+        for kind in ("ДМС", "КАСКО", "ОСАГО"):
+            document = policy_with_pages("Полис " + kind, "1. Контрольная строка документа.")
+            model = Model([], "document_question")
+            with patch("policy_analysis.analysis.read_uploaded_policy", return_value=document) as read, patch(
+                "policy_analysis.analysis.answer_document_question", return_value={"status": "answered"}
+            ), patch.object(model, "invoke", wraps=model.invoke) as invoke:
+                analyze({"facts": question, "pdf_base64": "fixture"}, lambda: model)
+                messages = invoke.call_args_list[0].args[0]
+                self.assertIn("Вид документа по тексту PDF — " + kind, messages[0].content)
+                self.assertEqual(messages[1].content, question)
+                self.assertNotIn("Контрольная строка", str(messages))
+                read.assert_called_once()
+
+    def test_product_precedes_acceptance_and_answer_does_not_repeat_question(self):
+        question = "Чей ущерб нужно проверить?"
+        policy = policy_with_pages("Полис ОСАГО", "Правила страхования в редакции на дату акцепта.")
+        prior = [{"question": question, "answer": "Другого водителя."}]
+        result = {"status": "answered", "verdict": None, "message": "Сверьте условия.",
+                  "question": question, "citations": [{"quote": "Условия"}]}
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), patch(
+            "policy_analysis.analysis.answer_document_question", return_value=result
+        ) as answer, patch("policy_analysis.analysis.rule_reference", return_value=(True, None)):
+            reply = analyze({"facts": "ДТП", "clarifications": prior}, lambda: Model([], "accident"))
+        self.assertEqual(reply["status"], "answered")
+        self.assertEqual(reply["citations"], result["citations"])
+        self.assertNotIn("question", reply)
+        self.assertEqual(answer.call_args.kwargs["mode"], "case")
+
+    def test_product_case_can_clarify_and_unrelated_questions_remain_blocked(self):
+        from policy_analysis.analysis import classify_request
+        self.assertEqual(classify_request("Как это оплатят?", Model([], "document_case"),
+                                          product="dms")[0], "document_case")
+        with self.assertRaises(ValueError):
+            classify_request("Как это оплатят?", Model([], "document_case"))
+        for kind in ("ДМС", "ОСАГО"):
+            policy = policy_with_pages("Полис " + kind)
+            with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), patch(
+                "policy_analysis.analysis.answer_document_question",
+                return_value={"status": "answered", "question": "Что произошло?", "verdict": None}
+            ) as answer:
+                reply = analyze({"facts": "Как это оплатят?", "pdf_base64": "fixture"},
+                                lambda: Model([], "document_case"))
+                self.assertEqual(reply.get("question"), "Что произошло?")
+                self.assertEqual(answer.call_args.kwargs["mode"], "case")
+                off_topic = analyze({"facts": "Напиши код", "pdf_base64": "fixture"},
+                                    lambda: Model([], "out_of_scope"))
+                self.assertEqual(off_topic["status"], "out_of_scope")
+                answer.assert_called_once()
+
+    def test_reference_only_questions_cannot_assign_a_personal_policy(self):
+        from test_document_questions import DocumentModel
+
+        text = "1. ДТП покрывается."
+        document = policy_with_pages("Правила страхования ТС", text)
+        for wording, allowed in (("Ваш полис покрывает ДТП.", False),
+                                 ("Правила предусматривают покрытие ДТП.", True)):
+            model = DocumentModel(lambda data: {"status": "answered", "answer": wording,
+                                  "citations": [{"index": 1, "quote": text}]})
+            with patch("policy_analysis.analysis.read_uploaded_policy", return_value=document):
+                reply = analyze({"facts": "Что сказано о ДТП?"}, lambda: model)
+            self.assertEqual(reply["status"] == "answered", allowed)
+            self.assertIsNone(reply["verdict"])
+            self.assertIn("справочный", model.calls[1][0].content)
+            if allowed:
+                self.assertIn("справочный", model.calls[2][-1].content)
+                self.assertEqual(reply["citations"][0]["quote"], text)
+            else:
+                self.assertNotIn(wording, reply["message"])
+
+    def test_standard_medical_followup_allows_a_definition(self):
+        question = "Какую медицинскую услугу вы хотите проверить по программе ДМС?"
+        payload = {"facts": "Как это оплатят?", "clarifications": [
+            {"question": question, "answer": "Что такое лимит?"}]}
+        reply = analyze(payload, lambda: self.fail("Не нужен повторный вызов модели"))
+        self.assertIn("Лимит", reply["message"])
+        self.assertEqual(reply["question"], question)
+
     def test_kasko_distinguishes_legal_and_accident_references_from_a_second_policy(self):
         for condition in (
             "По Федеральному закону № 40-ФЗ «Об\nобязательном страховании гражданской ответственности\n"
