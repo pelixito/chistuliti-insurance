@@ -44,10 +44,12 @@ class ProjectModel(unittest.TestCase):
                 name, settings, factory, card_factory = project_models()
                 self.assertIn("GigaChat", name)
                 self.assertNotIn("credentials", str(settings).lower())
-                factory()
-                create.assert_called_with()
-                card_factory()
-                create.assert_called_with(timeout=35)
+                self.assertEqual(factory().analysis_budget_seconds, 420)
+                create.assert_called_with(timeout=60)
+                self.assertEqual(card_factory().analysis_budget_seconds, 420)
+                create.assert_called_with(timeout=120)
+                self.assertEqual(settings["profile_timeout"], 120)
+                self.assertEqual(settings["answer_timeout"], 60)
 
 
 class OfflineModel(unittest.TestCase):

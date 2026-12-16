@@ -102,6 +102,8 @@ def _redact(value):
 
 
 class PilotModel:
+    analysis_budget_seconds = 420
+
     def __init__(self, client):
         self.client = client
 
@@ -131,9 +133,11 @@ def project_models():
         raise ValueError("Для пилота разрешён только стандартный адрес GigaChat")
     name = os.getenv("GIGACHAT_MODEL", "").strip() or DEFAULT_GIGACHAT_MODEL
     settings = {"engine": "GigaChat", "temperature": 0, "max_tokens": 4000,
-                "masking": "v2", "profile_timeout": 35, "answer_timeout": 8}
+                "masking": "v2", "profile_timeout": 120, "answer_timeout": 60,
+                "analysis_budget_seconds": PilotModel.analysis_budget_seconds}
     web_model()  # Проверка настроек до начала обеих серий, без вызова API.
-    return name, settings, lambda: PilotModel(web_model()), lambda: PilotModel(web_model(timeout=35))
+    return (name, settings, lambda: PilotModel(web_model(timeout=settings["answer_timeout"])),
+            lambda: PilotModel(web_model(timeout=settings["profile_timeout"])))
 
 
 @contextmanager
