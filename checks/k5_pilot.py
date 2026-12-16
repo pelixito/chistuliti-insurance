@@ -12,6 +12,7 @@ from copy import deepcopy
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
+from time import monotonic
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -61,9 +62,11 @@ def load_pack(path):
 
 def check_sources(bundle):
     inputs, _, documents = bundle
+    parsed = {}
     kits = {case["product"]: case["source_files"] for case in inputs["cases"]}
     for product, names in kits.items():
         doc = read_uploaded_policy(documents[names[0]])
+        parsed[names[0]] = doc
         if product_scope(doc)[0] != PRODUCTS[product]:
             raise ValueError("Не подтверждён вид страхования")
         if product == "ОСАГО":
@@ -77,6 +80,8 @@ def check_sources(bundle):
         rules = read_linked_rules(doc, {"rules_document": documents[names[1]]})
         if not rules or rules.document_id != expected:
             raise ValueError("Файл правил не принят агентом")
+        parsed[names[1]] = rules
+    return parsed
 
 
 _ADDRESS = re.compile(r"\b(?:ул\.|улица\b|кв\.|проспект\b|переулок\b)\s*[^\r\n;]{1,120}", re.I)
@@ -104,8 +109,9 @@ def _redact(value):
 class PilotModel:
     analysis_budget_seconds = 420
 
-    def __init__(self, client):
+    def __init__(self, client, stage="answer"):
         self.client = client
+        self.stage = stage
 
     def invoke(self, messages):
         safe = []
@@ -120,7 +126,11 @@ class PilotModel:
             else:
                 text = json.dumps(_redact(body), ensure_ascii=False)
             safe.append(HumanMessage(text))
-        return self.client.invoke(safe)
+        start = monotonic()
+        try:
+            return self.client.invoke(safe)
+        finally:
+            print("GigaChat", self.stage, f"{monotonic() - start:.2f}s", flush=True)
 
 
 def project_models():
@@ -137,7 +147,7 @@ def project_models():
                 "analysis_budget_seconds": PilotModel.analysis_budget_seconds}
     web_model()  # Проверка настроек до начала обеих серий, без вызова API.
     return (name, settings, lambda: PilotModel(web_model(timeout=settings["answer_timeout"])),
-            lambda: PilotModel(web_model(timeout=settings["profile_timeout"])))
+            lambda: PilotModel(web_model(timeout=settings["profile_timeout"]), "profile"))
 
 
 @contextmanager
@@ -178,6 +188,51 @@ def run_batch(bundle, enabled, factory, config, *, profile_factory=None):
     return result
 
 
+def _citations(value):
+    if isinstance(value, dict):
+        if "quote" in value or "source" in value:
+            yield value
+        for item in value.values():
+            yield from _citations(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _citations(item)
+
+
+def validate_pair(bundle, documents, baseline, audited):
+    inputs, template, _ = bundle
+    if baseline["configuration"] != audited["configuration"]:
+        raise ValueError("Разные настройки серий")
+    for enabled, result in ((False, baseline), (True, audited)):
+        if (result.keys() != template.keys() or result["input_version"] != inputs["version"]
+                or result["auditor_enabled"] is not enabled):
+            raise ValueError("Неверная версия или режим прогона")
+        for case, row in zip(inputs["cases"], result["cases"], strict=True):
+            response = row["response"]
+            if row["id"] != case["id"] or (not response and not row["error"]):
+                raise ValueError("Пропуск или перестановка кейсов")
+            if response is None:
+                continue
+            names = case["source_files"]
+            if (response["source_files"] != names
+                    or response["input"] != case["question"] + "\n\n" + case["follow_up_facts"]):
+                raise ValueError("Подменены входные данные")
+            allowed = {"policy": names[0]}
+            if enabled and len(names) == 2:
+                allowed["rules"] = names[1]
+            for citation in _citations(response):
+                src, text = citation.get("source"), citation.get("quote")
+                if not isinstance(src, dict) or not isinstance(text, str) or not text.strip():
+                    raise ValueError("Неполная цитата в " + row["id"])
+                name = allowed.get(src.get("document_kind"))
+                page = src.get("page")
+                if (not name or src.get("source_file") != name
+                        or src.get("document_id") != documents[name].document_id
+                        or type(page) is not int or not 1 <= page <= len(documents[name].pages)
+                        or text not in documents[name].pages[page - 1].text):
+                    raise ValueError("Не подтверждена цитата в " + row["id"])
+
+
 def save_results(directory, baseline, audited):
     directory.mkdir(parents=True, exist_ok=False)
     for name, result in (("baseline", baseline), ("audited", audited)):
@@ -208,7 +263,7 @@ def main():
     bundle = load_pack(args.archive)
     # Один и тот же разбор по полным байтам и имени PDF на все вопросы и оба режима.
     with patch("policy_analysis.analysis.read_policy_pdf_bytes", lru_cache(5)(read_policy_pdf_bytes)):
-        check_sources(bundle)
+        documents = check_sources(bundle)
         print("Проверены 15 случаев, 5 PDF, 2 пары, 1 комплект общих правил.", flush=True)
         if not args.output:
             return
@@ -224,6 +279,7 @@ def main():
                     for enabled in (False, True)]
         if revision() != commit:
             raise RuntimeError("Сборка изменилась во время сравнения")
+        validate_pair(bundle, documents, *runs)
         save_results(args.output, *runs)
 
 

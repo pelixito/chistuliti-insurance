@@ -15,6 +15,17 @@ from test_retrieval import policy_with_pages
 
 
 class ProjectModel(unittest.TestCase):
+    def test_duration_log_does_not_expose_payload_or_failure(self):
+        from checks.k5_pilot import PilotModel
+        from policy_analysis.agent.gigachat import HumanMessage
+        client = Mock()
+        client.invoke.side_effect = TimeoutError("private")
+        with patch("checks.k5_pilot.monotonic", side_effect=[2, 11.25]), patch("builtins.print") as log:
+            with self.assertRaises(TimeoutError):
+                PilotModel(client).invoke([HumanMessage("private")])
+        self.assertIn("9.25", str(log.call_args))
+        self.assertNotIn("private", str(log.call_args))
+
     def test_masking_applies_to_questions_and_nested_passages_without_modifying_input(self):
         from checks.k5_pilot import PilotModel
         from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
@@ -24,7 +35,8 @@ class ProjectModel(unittest.TestCase):
         raw = json.dumps({"passages": [{"text": example}]}, ensure_ascii=False)
         client = Mock()
         messages = [SystemMessage("Инструкция"), HumanMessage(raw), HumanMessage(example)]
-        PilotModel(client).invoke(messages)
+        with patch("builtins.print"):
+            PilotModel(client).invoke(messages)
         sent = client.invoke.call_args.args[0]
         self.assertEqual(messages[1].content, raw)
         self.assertEqual(sent[0], messages[0])
@@ -172,6 +184,34 @@ class Pilot(unittest.TestCase):
         self.inputs["sources"]["KASKO.pdf"]["sha256"] = "0" * 64
         with self.assertRaises(ValueError):
             self.pack()
+
+    def test_export_checks_pair_and_every_nested_quote_against_its_page(self):
+        from checks.k5_pilot import run_batch, validate_pair
+        from copy import deepcopy
+        bundle = self.pack()
+        docs = {name: replace(policy_with_pages("Риск", "Ссылка"), document_id=info["sha256"])
+                for name, info in self.inputs["sources"].items()}
+        with patch("checks.k5_pilot.analyze", return_value={"status": "insufficient_evidence"}), patch("builtins.print"):
+            runs = [run_batch(bundle, enabled, Recorder, {"commit": "same"}) for enabled in (False, True)]
+        runs[0]["cases"][-1].update(response=None, error="TimeoutError")
+        name = "KASKO-rules.pdf"
+        source = dict(document_kind="rules", document_id=docs[name].document_id, source_file=name, page=2)
+        quote = {"source": source, "quote": "Ссылка"}
+        runs[1]["cases"][0]["response"]["profile"] = {"risks": [{"citations": [quote]}]}
+        validate_pair(bundle, docs, *runs)
+        for field, value in (("page", 1), ("page", 0), ("page", True), ("document_kind", "policy"),
+                             ("source_file", "DMS-rules.pdf"), ("document_id", "x")):
+            with self.subTest(field=field), patch.dict(source, {field: value}), self.assertRaises(ValueError):
+                validate_pair(bundle, docs, *runs)
+        for item, delta in ((quote, {"quote": " "}), (quote, {"source": None}),
+                            (runs[0], {"configuration": {}}), (runs[0]["cases"][0], {"id": "wrong"})):
+            with patch.dict(item, delta), self.assertRaises(ValueError):
+                validate_pair(bundle, docs, *runs)
+        for mode, index in ((0, 0), (1, 5), (1, 10)):
+            bad = deepcopy(runs)
+            bad[mode]["cases"][index]["response"]["answer"] = {"verdict": quote}
+            with self.assertRaises(ValueError):
+                validate_pair(bundle, docs, *bad)
 
     def test_two_modes_same_batch_preserve_errors_cards_and_raw_answers(self):
         from checks.k5_pilot import run_batch, save_results
