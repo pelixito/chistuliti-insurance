@@ -100,6 +100,53 @@ _DMS_TERMS = (
 )
 
 
+_PREVIOUS_RESULTS = re.compile(
+    r"результаты лабораторных исследований(?: \([^()]{1,500}\))? и диагностических обследований "
+    r"\(в том числе[^()]{1,500}\) \(представляется в отношении застрахованного лица\);", re.I,
+)
+
+
+def _exam_in_rules(text, pattern):
+    text = " ".join(text.split())
+    if not re.search(pattern, text, re.I):
+        return False
+    # Упоминание среди запрашиваемых результатов анализов не определяет покрытие.
+    if re.search(r"\b(?:опла\w*|покры\w*|включ\w*|возмещ\w*|согласован\w*|исключ\w*)\b", text, re.I):
+        return True
+    return bool(re.search(pattern, _PREVIOUS_RESULTS.sub("", text), re.I))
+
+
+def _excluded_exam(policy, rules, question):
+    """Короткий черновик по прямому перечню. Цитату и смысл проверяем обычным путём."""
+    exams = [i for i, pattern in enumerate(_DMS_TERMS) if re.search(pattern, question, re.I)]
+    if len(exams) != 1 or exams[0] > 1 or re.search(
+            r"\b(?:и|или|также|ещ[её]|плюс|при[её]м\w*|консультаци\w*|анализ\w*|контраст\w*|"
+            r"возмещ\w*|верн\w*|самостоятельно|срочн\w*|экстренн\w*)\b|[+/]", question, re.I):
+        return None
+    pattern = _DMS_TERMS[exams[0]]
+    name = ("магнитно-резонансная томография", "компьютерная томография")[exams[0]]
+    if rules and any(_exam_in_rules(f.text, pattern) for f in rules.clause_fragments):
+        return None
+    match = None
+    for index, fragment in enumerate(policy.clause_fragments):
+        text = " ".join(fragment.text.split())
+        if re.search(r"\b(?:особые условия|в отступление|изменение перечня исключений)\b", text, re.I):
+            return None
+        if not re.search(pattern, text, re.I):
+            continue
+        if (match is not None or not re.match(
+                r"^(?:\d+(?:\.\d+)*\.?\s+)?Программа ДМС не включает следующие медицинские услуги:", text, re.I)
+                or not re.search(r"[:,;•\uf02d–-]\s*" + name + r"\s*[,;.]", text, re.I)
+                or re.search(r"\b(?:кроме|исключени\w*|если|при условии|только|за вычетом|"
+                             r"по согласованию|по направлению|однако|когда|без)\b", text, re.I)):
+            return None
+        match = {"status": "answered", "source_ids": [f"P{index}"],
+                 "answer": f"В программе ДМС {name} прямо указана в списке исключённых услуг. "
+                           "Само назначение врача не подтверждает покрытие. Уточните у страховщика, "
+                           "есть ли у вас расширение программы на это обследование."}
+    return match
+
+
 def _key_conditions(document, question, product):
     """Резервируем место для конкретного условия среди общих совпадений по разделам."""
     patterns = []
@@ -365,7 +412,11 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
             data["question"] = osago_reference.reference_question(question)
         instructions += "\n" + _REFERENCE_ONLY
         missing["message"] = "Для личного вывода загрузите заполненный полис. По этому PDF можно уточнить общие условия."
-    result = _question_draft(model, instructions + "\n" + GUIDANCE.get(product, ""), data)
+    result = None
+    if product == "dms" and not reference_only and mode in ("document", "case"):
+        result = _excluded_exam(policy, rules, question)
+    if not result or result["source_ids"][0] not in ids:
+        result = _question_draft(model, instructions + "\n" + GUIDANCE.get(product, ""), data)
     if mode == "scenario_set":
         return _scenario_set(sources, fragments, result, model)
     if not isinstance(result, dict) or result.get("status") != "answered":
