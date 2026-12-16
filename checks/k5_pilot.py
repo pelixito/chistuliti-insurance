@@ -109,9 +109,10 @@ def _redact(value):
 class PilotModel:
     analysis_budget_seconds = 420
 
-    def __init__(self, client, stage="answer"):
+    def __init__(self, client, stage="answer", timeout=None):
         self.client = client
         self.stage = stage
+        self.analysis_timeout_seconds = timeout
 
     def invoke(self, messages):
         safe = []
@@ -146,8 +147,12 @@ def project_models():
                 "masking": "v2", "profile_timeout": 120, "answer_timeout": 60,
                 "analysis_budget_seconds": PilotModel.analysis_budget_seconds}
     web_model()  # Проверка настроек до начала обеих серий, без вызова API.
-    return (name, settings, lambda: PilotModel(web_model(timeout=settings["answer_timeout"])),
-            lambda: PilotModel(web_model(timeout=settings["profile_timeout"]), "profile"))
+
+    def create(stage):
+        timeout = settings[stage + "_timeout"]
+        return PilotModel(web_model(timeout=timeout), stage, timeout)
+
+    return name, settings, lambda: create("answer"), lambda: create("profile")
 
 
 @contextmanager

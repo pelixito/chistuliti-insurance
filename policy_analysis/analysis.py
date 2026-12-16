@@ -74,7 +74,8 @@ class WebModel:
 
     def __init__(self, model, *, timeout=MODEL_TIMEOUT, budget=ANALYSIS_BUDGET):
         self.model = model
-        self.timeout = timeout
+        client_timeout = getattr(model, "analysis_timeout_seconds", None)
+        self.timeout = client_timeout if type(client_timeout) in (int, float) and client_timeout > 0 else timeout
         self.deadline = monotonic() + getattr(type(model), "analysis_budget_seconds", budget)
         self.retryable = False
         self.stage = "определение события"

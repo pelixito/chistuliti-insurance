@@ -47,6 +47,7 @@ class ProjectModel(unittest.TestCase):
 
     def test_project_uses_same_factories_as_the_site_and_refuses_other_endpoints(self):
         from checks.k5_pilot import project_models
+        from policy_analysis.analysis import WebModel
         with patch("policy_analysis.web.web_model") as create, patch("dotenv.load_dotenv"):
             with patch.dict("os.environ", {"GIGACHAT_BASE_URL": "https://example.test"}):
                 with self.assertRaises(ValueError):
@@ -62,6 +63,10 @@ class ProjectModel(unittest.TestCase):
                 create.assert_called_with(timeout=120)
                 self.assertEqual(settings["profile_timeout"], 120)
                 self.assertEqual(settings["answer_timeout"], 60)
+                self.assertEqual(WebModel(factory()).timeout, 60)
+                self.assertEqual(WebModel(card_factory(), timeout=35).timeout, 120)
+                self.assertEqual(WebModel(Recorder()).timeout, 8)
+                self.assertEqual(WebModel(Recorder(), timeout=35).timeout, 35)
 
 
 class OfflineModel(unittest.TestCase):
