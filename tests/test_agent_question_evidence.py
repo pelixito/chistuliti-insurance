@@ -9,6 +9,16 @@ from test_retrieval import policy_with_pages
 
 
 class QuestionEvidenceTests(unittest.TestCase):
+    def test_explanation_does_not_promise_payment_even_with_valid_source(self):
+        policy = policy_with_pages("1. Полис ДМС. Приём терапевта по согласованию.")
+        for answer in ("Запись к терапевту будет оплачена.", "Страховщик выплатит возмещение.",
+                       "Вам откажут в оплате.", "Приём точно оплатят.", "Выплата гарантирована."):
+            with self.subTest(answer=answer):
+                result = self.ask(policy, "Оплатят приём?", {"status": "answered", "answer": answer,
+                                  "source_ids": ["P0"]}, mode="case")
+                self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertNotIn('"citations"', self.instructions[0])
+
     def ask(self, policy, question, draft, *, approved=True, **options):
         self.requests = []
         self.instructions = []

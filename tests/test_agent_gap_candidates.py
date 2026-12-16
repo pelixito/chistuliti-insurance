@@ -1,9 +1,12 @@
 """Сравнение диапазона по умолчанию с явным индивидуальным выбором."""
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from policy_analysis.profile import profile
+from policy_analysis.analysis import analyze
 from test_agent_profile_review import Reviewer
+from test_policy_analysis import Model
 from test_retrieval import policy_with_pages
 
 
@@ -19,6 +22,44 @@ RULES = ("6.1. «Повреждение» — повреждение машин�
 
 
 class RangeAudit(unittest.TestCase):
+    def test_existing_denial_is_not_replaced_by_a_gap(self):
+        exclusion = "5. Град не покрывается при участии в соревнованиях."
+        policy = policy_with_pages("1. Полис КАСКО.", SELECTION, exclusion)
+        rules = policy_with_pages(*RULES)
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), patch(
+            "policy_analysis.analysis.lookup_link", return_value=SimpleNamespace(
+                product="kasko", name="Правила", load=lambda: rules)
+        ), patch("policy_analysis.analysis.reviewed_hail_gap") as review:
+            answer = analyze({"facts": "Град повредил крышу во время соревнований.", "event_id": "hail"},
+                             lambda: Model(["confirmed"]))
+        self.assertEqual(answer["verdict"]["outcome"], "denied")
+        review.assert_not_called()
+
+    def test_chats_only_explain_reviewed_gap_without_overriding_the_verdict(self):
+        policy = policy_with_pages("1. Полис КАСКО.", SELECTION)
+        rules = policy_with_pages(*RULES)
+        pending = {"status": "insufficient_evidence", "message": "Нет вывода.", "verdict": None}
+        for event, facts, approved, status in (
+            ("hail", "Град повредил крышу.", True, "answered"),
+            ("hail", "Град повредил крышу.", False, "insufficient_evidence"),
+            ("hail", "Града не было.", True, "insufficient_evidence"),
+            ("theft", "Машину угнали.", True, "insufficient_evidence"),
+        ):
+            model = Reviewer({"decisions": {"R1": approved}}, None)
+            with self.subTest(facts=facts, approved=approved), patch(
+                "policy_analysis.analysis.read_uploaded_policy", return_value=policy
+            ), patch("policy_analysis.analysis.lookup_link", return_value=SimpleNamespace(
+                product="kasko", name="Правила", load=lambda: rules)
+            ), patch("policy_analysis.analysis.run_agent", return_value=pending):
+                answer = analyze({"facts": facts, "event_id": event}, lambda: model)
+                self.assertEqual(answer["status"], status)
+                self.assertIsNone(answer["verdict"])
+                if status == "answered":
+                    self.assertEqual(len(answer["citations"]), 4)
+                    self.assertIn("града", answer["message"])
+                else:
+                    self.assertNotIn("Защита от града", answer["message"])
+
     def card(self, selection=SELECTION, rules=RULES, approved=True):
         policy = policy_with_pages("1. Полис КАСКО.", selection)
         model = Reviewer({"fields": [], "risks": []}, {"decisions": {"R1": approved}})

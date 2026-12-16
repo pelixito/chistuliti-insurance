@@ -4,6 +4,7 @@ import re
 
 from policy_analysis.retrieval import _quote
 from .claim_basis import _REFERENCE, _SELECTION, _body, _definition, _numbered
+from .review import verify_profile_rows
 
 
 _DEFAULT = re.compile(
@@ -19,6 +20,23 @@ _CHANGE = re.compile(
     r'включ\w* дополнительно|также распространяется|расширя\w* перечень', re.I,
 )
 _HAIL = re.compile(r'\bград(?:а|ом)?\b', re.I)
+
+
+def reviewed_hail_gap(policy, rules, model):
+    gap = default_range_gap(policy, rules)
+    if not gap:
+        return None
+    quotes = [{"kind": c["source"]["document_kind"], "page": c["source"]["page"],
+               "clause_number": c["source"]["clause_number"], "text": c["quote"]} for c in gap["citations"]]
+    selection = quotes[0]["clause_number"]
+    context = [{"kind": "policy", "page": f.source.page_number, "clause_number": selection, "text": f.text}
+               for f in policy.clause_fragments if f.source.clause_number == selection]
+    if not selection or sum(len(row["text"]) for row in context) > 4000:
+        return None
+    draft = [{"id": "R1", "label": gap["label"], "value": gap["value"], "quotes": quotes}]
+    if "R1" in verify_profile_rows(model, draft, passages=context + quotes[1:]):
+        return {"status": "answered", "verdict": None, "message": gap["value"], "citations": gap["citations"]}
+    return None
 
 
 def default_range_gap(policy, rules):

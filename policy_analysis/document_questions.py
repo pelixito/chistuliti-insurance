@@ -60,6 +60,8 @@ kind=policy обозначает полис, kind=rules — связанные �
 Различай срок выплаты, срок подготовки страхового акта, основания освобождения и право отсрочки.
 Сохраняй смысл формулировок «вправе», «обязан», «полностью или частично» и условия их применимости.
 Если ответ зависит от непредставленного документа или фрагменты не дают ответа, верни insufficient_evidence.
+"""
+_QUOTE_FORMAT = """
 Статус answered допустим только с цитатами, прямо подтверждающими ответ. В quote приводи непрерывный дословный
 отрывок из text указанного фрагмента. Не добавляй многоточия, перевод или пересказ в quote.
 Копируй значение index из того фрагмента, откуда взята цитата. Номер пункта и номер страницы в index не подходят.
@@ -254,11 +256,22 @@ _PERSONAL_CLAIM = re.compile(
     r"(?:выплата|возмещение)\s+(?:не\s+)?(?:гарантирован|положен|одобрен)\w*)\b", re.I
 )
 
-_SOURCE_IDS = (
-    "Для ссылки предпочтительно выбери один или несколько целых фрагментов по source_id. "
-    'В этом случае вместо citations верни поле "source_ids" со списком строк из passages. '
-    "Сохрани вводную часть перечня и применимый подпункт. Учитывай отрицания и лимиты. "
-    "Только один формат ссылок. В answer дай короткое объяснение без индексов, цитат и служебных полей."
+_SOURCE_IDS = """
+Дай короткое объяснение условий, которые подтверждает документ. Не обещай человеку оплату или отказ.
+Метка policy обозначает основной PDF. Общие правила дополняют его, если их условия применимы.
+Если услуга описана в программе, объясни условия программы, даже если исход обращения неизвестен.
+Скопируй в source_ids от одного до четырёх идентификаторов source_id из passages.
+Сохрани вводную часть перечня и применимый подпункт, учитывай отрицания и лимиты.
+Верни только JSON без Markdown. Варианты формата ответа
+{"status":"answered","answer":"Краткое объяснение условий","source_ids":["P0"]}
+{"status":"insufficient_evidence","answer":null,"source_ids":[]}
+В примере P0 условный. Подставь идентификаторы реальных оснований ответа.
+"""
+_PROMISED_OUTCOME = re.compile(
+    r"\b(?:(?:будет|будут)\s+(?:не\s+)?(?:оплачен\w*|возмещ[её]н\w*|выплачен\w*|отказано)|"
+    r"(?:вам|страховщик|страховая компания|точно|гарантированно)\s+(?:не\s+)?"
+    r"(?:оплатит|оплатят|выплатит|выплатят|откажет|откажут|возместит|возместят)|"
+    r"(?:оплата|выплата|возмещение)\s+гарантирован\w*)\b", re.I,
 )
 
 
@@ -338,6 +351,8 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
             prefix = "P" if passage["kind"] == "policy" else "R"
             passage["source_id"] = prefix + str(passage["index"])
             ids[passage["source_id"]] = passage["index"]
+    elif mode != "scenario_set":
+        instructions += _QUOTE_FORMAT
     if reference_only:
         instructions += "\n" + _REFERENCE_ONLY
         missing["message"] = "Для личного вывода загрузите заполненный полис. По этому PDF можно уточнить общие условия."
@@ -349,6 +364,8 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     answer = result.get("answer")
     citations = _answer_citations(result, sources, fragments, ids)
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 6000 or not citations:
+        return missing
+    if ids and _PROMISED_OUTCOME.search(answer):
         return missing
     if reference_only and _PERSONAL_CLAIM.search(answer.strip()):
         return missing

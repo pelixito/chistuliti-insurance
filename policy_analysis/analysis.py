@@ -11,7 +11,8 @@ from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 from pydantic import ValidationError
 
 from policy_analysis.agent.claim_basis import cite_selected_basis, same_definition, selected_basis
-from policy_analysis.agent.context import definition
+from policy_analysis.agent.context import definition, incident_reported
+from policy_analysis.agent.gap_candidates import reviewed_hail_gap
 from policy_analysis.agent.acceptance import DATE_QUESTION as ACCEPTANCE_QUESTION, acceptance_followup
 from policy_analysis.agent.product import product_scope
 from policy_analysis.agent.rule_pack import known_rules_copy, lookup_link
@@ -472,14 +473,27 @@ def analyze(payload, model_factory, *, policy_only=False):
                 if clause["kind"] == "coverage":
                     clause["coverage_conflict"] = True
         clauses.extend(rule_clauses)
+    hail_comparison = (product == "kasko" and rules is not None and event_id == "hail"
+                       and incident_reported(event_id, facts))
     if not clauses:
-        return {"status": "insufficient_evidence", "verdict": None, "event_id": event_id,
-                "message": "В этом PDF не найдены условия для описанного события."}
+        result = {"status": "insufficient_evidence", "verdict": None, "event_id": event_id,
+                  "message": "В этом PDF не найдены условия для описанного события."}
+        if not hail_comparison:
+            return result
     if model is None:
         model = WebModel(model_factory())
     model.stage = "вердикт или проверка фактов"
     case_facts = read_case_facts(payload["facts"], payload.get("clarifications", []))
-    result = run_agent(event_id, facts, clauses, model, ask_questions=True, case_facts=case_facts)
+    if clauses:
+        result = run_agent(event_id, facts, clauses, model, ask_questions=True, case_facts=case_facts)
+    if (hail_comparison
+            and result["status"] == "insufficient_evidence" and not result.get("question")
+            and monotonic() + model.timeout <= model.deadline):
+        model.stage = "проверка границ выбранного риска"
+        try:
+            result = reviewed_hail_gap(policy, rules, model) or result
+        except Exception as error:
+            LOG.warning("Дополнительная проверка не завершена: %s", type(error).__name__)
     if result["status"] == "error":
         LOG.warning("Анализ завершился ошибкой: %s", result["message"])
         if model.retryable:
