@@ -340,6 +340,35 @@ class ProductScope(unittest.TestCase):
                 profile(policy_with_pages(title), policy_with_pages("Условия"), Recorder())
                 self.assertNotRegex(search.call_args.args[1], "КАСКО|ОСАГО|ДМС|угон")
 
+    def test_missing_evidence_for_identified_case_does_not_restart_intake(self):
+        for kind, facts, hint in (
+            ("ДМС", "Разрешили УЗИ в клинике. Оплатят ли процедуру?", "программ"),
+            ("ОСАГО", "Я задел чужое ограждение. Покроют его ремонт?", "ответственност"),
+        ):
+            policy = policy_with_pages("Полис " + kind)
+            with self.subTest(kind=kind), patch("policy_analysis.analysis.read_uploaded_policy",
+                                                return_value=policy), patch(
+                "policy_analysis.analysis.answer_document_question",
+                return_value={"status": "insufficient_evidence", "verdict": None}
+            ):
+                reply = analyze({"facts": facts, "pdf_base64": "fixture"}, lambda: Model([], "document_case"))
+                self.assertEqual(reply["status"], "insufficient_evidence")
+                self.assertIsNone(reply["verdict"])
+                self.assertFalse(reply.get("question"))
+                self.assertIn(hint, reply["message"])
+
+    def test_only_one_unambiguous_json_route(self):
+        from types import SimpleNamespace
+        from policy_analysis.analysis import classify_request
+
+        def route(content):
+            model = SimpleNamespace(invoke=lambda _: SimpleNamespace(content=content))
+            return classify_request("Что входит в программу?", model, product="dms")
+
+        with self.assertRaises(ValueError):
+            route('{"event_id":"document_question","event_id":"out_of_scope"}')
+        self.assertEqual(route('```json\n{"event_id":"document_question"}\n```'), ("document_question", ""))
+
     def test_medical_question_is_not_about_a_car(self):
         document = policy_with_pages("Полис ДМС", "1. Лечение по направлению.")
         with patch("policy_analysis.analysis.read_uploaded_policy", return_value=document), patch(

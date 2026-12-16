@@ -1,7 +1,6 @@
 """Определение события, уточнение обстоятельств и анализ загруженного полиса."""
 
 import base64
-import json
 import logging
 from pathlib import PureWindowsPath
 from time import monotonic, sleep
@@ -20,6 +19,7 @@ from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
 from policy_analysis.document_questions import answer_document_question
 from policy_analysis.agent.review import verify_model_answer
+from policy_analysis.agent.response_json import response_object
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
 from policy_analysis.profile import non_personal_card, profile
 from policy_analysis.public_rules import exact_entry, registered_rules, with_rule_links
@@ -134,6 +134,10 @@ _PRODUCT_QUESTIONS = {
     "osago": "Чей ущерб вы хотите проверить и что именно пострадало?",
     "mixed": "Какой вид страхования и раздел договора нужно проверить?",
 }
+_CASE_GUIDANCE = {
+    "dms": "Сверьте перечень услуг и условия согласования в своей программе ДМС.",
+    "osago": "Сверьте вид ущерба и условия страхования ответственности в полисе и правилах ОСАГО.",
+}
 
 
 def classify_request(facts, model, *, product=None):
@@ -147,6 +151,12 @@ def classify_request(facts, model, *, product=None):
                 "Для справки о порядке и условиях выбирай document_question. Упоминание слова "
                 "«страхование» не обязательно. Учитывай уже данные ответы на уточнения."
             )
+        if product in _CASE_GUIDANCE:
+            instructions += (
+                " В личной ситуации, если даже с уточнениями непонятно, какую услугу или чей ущерб проверять, "
+                "выбирай unclear. Если предмет проверки известен, отсутствие доказательств "
+                "покрытия само по себе не делает запрос неясным."
+            )
         if product == "dms":
             instructions += (
                 " Оплата медицинских услуг, визиты и их отмена, направление, согласование, "
@@ -156,7 +166,9 @@ def classify_request(facts, model, *, product=None):
         elif product == "osago":
             instructions += " Различай ответственность за вред другим людям и ущерб собственному автомобилю."
     reply = model.invoke([SystemMessage(content=instructions), HumanMessage(content=facts)])
-    result = json.loads(reply.content)
+    result = response_object(getattr(reply, "content", None))
+    if not result or not isinstance(result.get("event_id"), str):
+        raise ValueError("Не удалось прочитать тип события")
     event_id = result["event_id"]
     routes = (*SUPPORTED_EVENTS, "unclear", "unsupported", "document_question", "simulation",
               "general_question", "out_of_scope", "ambiguous_topic")
@@ -365,6 +377,7 @@ def analyze(payload, model_factory, *, policy_only=False):
     required_rules, edition = (False, None) if policy_only else rule_reference(policy)
     link = None if policy_only else lookup_link(policy)
     product, product_notice = scope or product_scope(policy)
+    described_case = event_id == "document_case" and product in _CASE_GUIDANCE
     # Событие вроде ДТП само по себе не определяет страховой продукт.
     if product in _PRODUCT_QUESTIONS and event_id not in ("document_question", "simulation"):
         if event_id != "unclear":
@@ -401,6 +414,9 @@ def analyze(payload, model_factory, *, policy_only=False):
                 answer.pop("question")
             if event_id in ("document_question", "simulation") or answer["status"] == "answered" or answer.get("question"):
                 return with_rule_links(answer, options["rules"])
+            if described_case and answer["status"] == "insufficient_evidence":
+                return {"status": "insufficient_evidence", "verdict": None,
+                        "message": "По документам не удалось подтвердить покрытие. " + _CASE_GUIDANCE[product]}
         if event_id in ("unclear", "document_case"):
             question = _PRODUCT_QUESTIONS.get(product, "Что именно произошло с автомобилем?")
             if any(turn["question"].strip() == question for turn in payload.get("clarifications", [])):
