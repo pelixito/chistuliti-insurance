@@ -4,6 +4,8 @@ import json
 import re
 
 from .agent.gigachat import HumanMessage, SystemMessage
+from .agent.gap_candidates import default_range_gap
+from .agent.card_sources import card_sources, expand_sources
 from .agent.acceptance import DATE_HINT, date_condition
 from .agent.product import AUDIT_QUERIES, GENERAL_QUERY, GUIDANCE, product_scope
 from .agent.rag import ranked_rule_fragments
@@ -186,20 +188,22 @@ _INSTRUCTIONS = """Составь карточку полиса для срав�
 Пропускай неизвестные, противоречивые и неподтверждённые сведения. Сохраняй суммы,
 валюту, сроки и условия. Не указывай ФИО, номера документов, VIN и контакты.
 Верни JSON с ключами fields и risks. Каждый содержит список объектов
-{"label":"точное название из списка","value":"до 350 символов по-русски",
-"citations":[{"index":0,"quote":"непрерывная дословная цитата из text"}]}.
+{"label":"точное название из списка","value":"короткий вывод по-русски","source_id":"P0"}.
+В source_id скопируй точный идентификатор из passages. Для длинного фрагмента
+выбери ключ из source_parts по началу нужной фразы. Ссылки P относятся к полису,
+R к правилам. Вторую ссылку при необходимости укажи в also_id, иначе пропусти этот ключ.
+Значения P0 и R1 в примерах условны. Не придумывай номера. Строки без ссылок пропускай.
 У каждого поля одно значение, для разных ограничений допустимо повторять категорию.
-Дай один вывод на строку и одну или две короткие цитаты с существенными оговорками.
-Для index копируй индекс фрагмента. Не повторяй длинную цитату в value.
-Выбери до 10 полей и до 10 наиболее важных рисков. Пропускай строки без оснований.
+Дай один вывод на строку с существенными оговорками, до 350 символов.
+Выбери до 6 полей и до 5 наиболее важных рисков. Не заполняй список до предела без оснований.
 Верни только завершённый JSON без пояснений.
 """
 _GAP_INSTRUCTIONS = """
 При наличии связанных правил также верни coverage_gaps, отдельный список объектов:
 {"consequence":"какое покрытие и при каком условии ограничено в этом полисе",
 "next_step":"что конкретно проверить или уточнить у страховщика",
-"policy":{"index":0,"quote":"дословная цитата из policy"},
-"rules":{"index":1,"quote":"дословная цитата из rules"}}.
+"policy_id":"P0","rules_id":"R1"}.
+Укажи реальные идентификаторы из passages или source_parts, обязательно по одному из каждого документа.
 Добавляй только при явном индивидуальном условии, которое сужает покрытие,
 доступное на определённых условиях по правилам. Например, риск доступен только с опцией,
 и полис прямо указывает, что эта опция не выбрана. Показывай условие с обеих сторон.
@@ -586,8 +590,9 @@ def profile(policy, rules, model):
                 review_indices.add(index)
     if not fragments:
         return missing
+    offered, references = card_sources(sources, fragments)
     payload = {"fields": field_labels, "risks": risk_labels, "passages": [
-        {"index": index, "kind": sources[index][1], "text": fragment.text,
+        {"index": index, "kind": sources[index][1], "text": fragment.text, **offered[index],
          "page": fragment.source.page_number, "clause_number": fragment.source.clause_number}
         for index, fragment in fragments.items()
     ]}
@@ -598,8 +603,8 @@ def profile(policy, rules, model):
     draft = response_object(getattr(response, "content", None))
     if draft is None:
         return missing
-    fields = _rows(draft.get("fields"), field_labels, sources, fragments, personal=True)
-    risks = _rows(draft.get("risks"), risk_labels, sources, fragments)
+    fields = _rows(expand_sources(draft.get("fields"), references), field_labels, sources, fragments, personal=True)
+    risks = _rows(expand_sources(draft.get("risks"), references), risk_labels, sources, fragments)
     extra = []
     if product in ("kasko", "unknown", "mixed"):
         extra = _rows(list(_fault_exclusions(sources, fragments, risks)), risk_labels, sources, fragments)
@@ -611,7 +616,13 @@ def profile(policy, rules, model):
         policy_passages = {fragment.text for index, fragment in fragments.items() if sources[index][1] == "policy"}
         if all(fragment.text in policy_passages or not _SPECIAL_TERMS.search(fragment.text)
                for fragment in policy.clause_fragments):
-            gaps = _coverage_gaps(draft.get("coverage_gaps"), sources, fragments)
+            items = expand_sources(draft.get("coverage_gaps"), references, gaps=True)
+            gaps = _coverage_gaps(items, sources, fragments)
+            if product == "kasko" and (candidate := default_range_gap(policy, rules)):
+                # Из одного выбора не делаем несколько одинаковых предупреждений.
+                gaps = [candidate] + [gap for gap in gaps if not any(
+                    c["source"] == candidate["citations"][0]["source"] for c in gap["citations"]
+                )]
         risks = list(_check_exclusions(gaps, extra + risks, sources, fragments))
     else:
         risks = extra + risks
@@ -633,6 +644,17 @@ def profile(policy, rules, model):
     evidence = [p for p in payload["passages"] if gaps or p["index"] in review_indices
                 or (p["kind"] == "policy" and (check_policy or _SPECIAL_TERMS.search(p["text"])))
                 or (p["kind"], p["page"], p["clause_number"]) in cited]
+    # Диапазон по умолчанию и его подпункты могут находиться за пределами исходной выдачи.
+    for row in gaps:
+        for citation in row["citations"]:
+            src = citation["source"]
+            if src["document_kind"] == "rules" and not any(
+                p["kind"] == "rules" and p["page"] == src["page"]
+                and p["clause_number"] == src["clause_number"] and citation["quote"] in p["text"]
+                for p in evidence
+            ):
+                evidence.append({"kind": "rules", "text": citation["quote"], "page": src["page"],
+                                 "clause_number": src["clause_number"]})
     approved = verify_profile_rows(model, review, passages=evidence)
     if not approved:
         return missing
