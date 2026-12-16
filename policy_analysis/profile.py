@@ -8,7 +8,8 @@ from .agent.acceptance import DATE_HINT, date_condition
 from .agent.product import AUDIT_QUERIES, GENERAL_QUERY, GUIDANCE, product_scope
 from .agent.rag import ranked_rule_fragments
 from .agent.rule_pack import known_rules_copy
-from .agent.review import verify_model_answer
+from .agent.response_json import response_object
+from .agent.review import verify_profile_rows
 from .document_questions import _citations, _ranked_fragments
 from .public_rules import known_rules_pdf
 from .registry import _COMPANY_HEADER, _RULES_REFERENCE
@@ -188,8 +189,10 @@ _INSTRUCTIONS = """Составь карточку полиса для срав�
 {"label":"точное название из списка","value":"до 350 символов по-русски",
 "citations":[{"index":0,"quote":"непрерывная дословная цитата из text"}]}.
 У каждого поля одно значение, для разных ограничений допустимо повторять категорию.
-Каждая цитата должна подтверждать значение вместе с оговорками. Для index копируй
-индекс фрагмента. Не добавляй пояснения вне JSON.
+Дай один вывод на строку и одну или две короткие цитаты с существенными оговорками.
+Для index копируй индекс фрагмента. Не повторяй длинную цитату в value.
+Выбери до 10 полей и до 10 наиболее важных рисков. Пропускай строки без оснований.
+Верни только завершённый JSON без пояснений.
 """
 _GAP_INSTRUCTIONS = """
 При наличии связанных правил также верни coverage_gaps, отдельный список объектов:
@@ -203,8 +206,11 @@ _GAP_INSTRUCTIONS = """
 Сверяй прямые ссылки полиса на пункты правил с clause_number. Совпадение номера
 само по себе не подтверждает ограничение. Для цитат используй только text.
 Молчание, неоднозначность и общее описание опции не подтверждают пробел.
+Обычный лимит, исключение, обязанность или требование согласования без различия
+между полисом и правилами относятся к risks. Если пробелов не доказано, оставь coverage_gaps пустым.
 Учитывай особые условия и исключения из ограничения, не прогнозируй исход страхового случая.
-Не повторяй тот же вывод в risks. Consequence и next_step вместе занимают до 350 символов.
+Не повторяй тот же вывод в risks. В risks и coverage_gaps вместе до 10 строк.
+На consequence и next_step вместе отведено до 350 символов.
 """
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 
@@ -251,6 +257,15 @@ def _fault_exclusions(sources, fragments, risks):
 
 def _numbers(text):
     return set(_NUMBER.findall(re.sub(r"(?<=\d)\s+(?=\d{3}\b)", "", text)))
+
+
+def _supported_value(value, quotes):
+    """Число из пункта или срока не подтверждает процент выплаты."""
+    return not (
+        _OUTCOME.search(value)
+        or _numbers(value) - set().union(*map(_numbers, quotes))
+        or set(_PERCENT.findall(value)) - set().union(*map(_PERCENT.findall, quotes))
+    )
 
 
 def _document_hints(policy, rules, sources, fragments, product_notice):
@@ -409,13 +424,21 @@ def _rows(items, labels, sources, fragments, *, personal=False):
             citation["source"]["document_kind"] != "policy" for citation in citations
         )):
             continue
-        if _numbers(value) - set().union(*(_numbers(c["quote"]) for c in citations)):
+        if not _supported_value(value, [c["quote"] for c in citations]):
             continue
         seen.add(key)
         rows.append({"label": label, "value": value, "citations": citations})
         if len(rows) == 10:
             break
     return sorted(rows, key=lambda row: labels.index(row["label"]))
+
+
+def _waives_option(text, options):
+    return any(
+        name.casefold() in options
+        for sentence in re.split(r"[.;!?]", text) if not _NEGATIVE_COVERAGE.search(sentence)
+        for name in _WITHOUT_OPTION.findall(sentence)
+    )
 
 
 def _option_evidence(pair, value, policy_text):
@@ -425,7 +448,7 @@ def _option_evidence(pair, value, policy_text):
         return False
     if not policy and not rules:
         return True
-    if len(policy) != 1 or (rules and rules != policy):
+    if len(policy) != 1 or rules != policy or _waives_option(pair[1], policy):
         return False
     declined = set(_DECLINED_OPTION.findall(pair[0]) + _DECLINE_BEFORE_OPTION.findall(pair[0]))
     if declined != policy:
@@ -450,7 +473,7 @@ def _coverage_gaps(items, sources, fragments):
         if not all(isinstance(part, str) and part.strip() for part in (consequence, next_step)):
             continue
         value = f"{consequence.strip()} {next_step.strip()}"
-        if len(value) > 350 or _OUTCOME.search(value):
+        if len(value) > 350:
             continue
         citations = []
         for kind in ("policy", "rules"):
@@ -468,15 +491,16 @@ def _coverage_gaps(items, sources, fragments):
         if len(citations) != 2 or not _LIMITATION.search(citations[0]["quote"]):
             continue
         pair = tuple(" ".join(c["quote"].casefold().split()) for c in citations)
+        # Номера пунктов могут различаться даже при дословном совпадении условий.
+        if len({re.sub(r"^\d+(?:\.\d+)*[.)]\s+", "", text).rstrip(".;") for text in pair}) == 1:
+            continue
         points = set(_RULE_POINT.findall(pair[0]))
         if points and points != {citations[1]["source"]["clause_number"]}:
             continue
         if not _option_evidence(pair, value, fragments[item["policy"]["index"]].text):
             continue
-        if set(_PERCENT.findall(value)) - set().union(*map(_PERCENT.findall, pair)):
-            continue
         claim = " ".join(consequence.casefold().split())
-        if pair in seen_pairs or claim in seen_consequences or _numbers(value) - set().union(*map(_numbers, pair)):
+        if pair in seen_pairs or claim in seen_consequences or not _supported_value(value, pair):
             continue
         seen_pairs.add(pair)
         seen_consequences.add(claim)
@@ -496,12 +520,7 @@ def _individual_exception(row, sources, fragments):
             continue
         text = fragment.text
         changed = clauses.intersection(_RULE_CHANGE.findall(text))
-        waived = any(
-            name.casefold() in options
-            for sentence in re.split(r"[.;!?]", text) if not _NEGATIVE_COVERAGE.search(sentence)
-            for name in _WITHOUT_OPTION.findall(sentence)
-        )
-        if changed or waived:
+        if changed or _waives_option(text, options):
             return _citations(sources, {index: fragment}, [{"index": index, "quote": text}])
     return None
 
@@ -569,18 +588,15 @@ def profile(policy, rules, model):
         return missing
     payload = {"fields": field_labels, "risks": risk_labels, "passages": [
         {"index": index, "kind": sources[index][1], "text": fragment.text,
-         "clause_number": fragment.source.clause_number}
+         "page": fragment.source.page_number, "clause_number": fragment.source.clause_number}
         for index, fragment in fragments.items()
     ]}
     response = model.invoke([
         SystemMessage(content=_INSTRUCTIONS + (_GAP_INSTRUCTIONS if audit else "") + GUIDANCE.get(product, "")),
         HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
     ])
-    try:
-        draft = json.loads(response.content)
-    except (ValueError, TypeError):
-        return missing
-    if not isinstance(draft, dict):
+    draft = response_object(getattr(response, "content", None))
+    if draft is None:
         return missing
     fields = _rows(draft.get("fields"), field_labels, sources, fragments, personal=True)
     risks = _rows(draft.get("risks"), risk_labels, sources, fragments)
@@ -602,30 +618,26 @@ def profile(policy, rules, model):
     risks = risks[:10 - len(hints)] + hints
     if not fields and not risks:
         return missing
-    review = [{"label": row["label"], "value": row["value"],
-               "quotes": [{"kind": c["source"]["document_kind"], "text": c["quote"]}
+    # Одинаковые названия (например, «Франшиза») могут быть и полем, и риском.
+    field_rows = {f"F{i}": row for i, row in enumerate(fields, 1)}
+    risk_rows = {f"R{i}": row for i, row in enumerate(risks, 1)}
+    review = [{"id": key, "label": row["label"], "value": row["value"],
+               "quotes": [{"kind": c["source"]["document_kind"], "text": c["quote"],
+                           "page": c["source"]["page"], "clause_number": c["source"]["clause_number"]}
                           for c in row["citations"]]}
-              for row in fields + risks]
+              for key, row in (field_rows | risk_rows).items()]
     # Проверяющему нужен контекст, если цитата обрывается перед оговоркой.
     cited = {(c["source"]["document_kind"], c["source"]["page"], c["source"]["clause_number"])
              for row in fields + risks for c in row["citations"]}
     check_policy = any(kind == "rules" for kind, _, _ in cited)
-    evidence = [p for p in payload["passages"] if gaps or p["index"] in review_indices or (
-        check_policy and p["kind"] == "policy") or (
-        p["kind"], fragments[p["index"]].source.page_number, fragments[p["index"]].source.clause_number
-    ) in cited]
-    question = ("Подтверждены ли поля полиса и ограничения своими цитатами? "
-                "Проверь отрицания и оговорки по полным пунктам. Следует ли каждое последствие "
-                "из условия? Для «Что уточнить» проверь ссылку на документ или особую оговорку, "
-                "не считай запрос уточнения исключением. "
-                "Отвергни неподтверждённый отказ и противоречия между правилами и полисом.")
-    if any(row["label"] == _GAP_LABEL for row in risks):
-        question += (
-            " Для «Пробел покрытия» подтвердите, что правила допускают покрытие на указанном "
-            "условии, а полис прямо исключает это покрытие или возможность выполнить это условие. "
-            "Молчание полиса или вариант из другой программы недостаточны. Проверьте особые "
-            "условия и любые оговорки, отменяющие ограничение, а также применимость следующего шага."
-        )
-    if not verify_model_answer(model, question, review, passages=evidence):
+    evidence = [p for p in payload["passages"] if gaps or p["index"] in review_indices
+                or (p["kind"] == "policy" and (check_policy or _SPECIAL_TERMS.search(p["text"])))
+                or (p["kind"], p["page"], p["clause_number"]) in cited]
+    approved = verify_profile_rows(model, review, passages=evidence)
+    if not approved:
         return missing
-    return {"status": "ok", "fields": fields, "risks": risks}
+    return {
+        "status": "ok",
+        "fields": [row for key, row in field_rows.items() if key in approved],
+        "risks": [row for key, row in risk_rows.items() if key in approved],
+    }

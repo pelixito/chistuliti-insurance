@@ -2,11 +2,13 @@
 
 import json
 import re
+from time import monotonic
 
 from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 
 from .agent.rag import ranked_rule_fragments
 from .agent.product import GUIDANCE, policy_product
+from .agent.response_json import response_object
 from .agent.review import verify_model_answer
 from .agent.verdict_agent import clarification_question
 from .semantic_features import embed
@@ -61,7 +63,7 @@ kind=policy обозначает полис, kind=rules — связанные �
 Статус answered допустим только с цитатами, прямо подтверждающими ответ. В quote приводи непрерывный дословный
 отрывок из text указанного фрагмента. Не добавляй многоточия, перевод или пересказ в quote.
 Копируй значение index из того фрагмента, откуда взята цитата. Номер пункта и номер страницы в index не подходят.
-Ответь одним JSON-объектом вида
+Верни один JSON-объект без Markdown и текста вокруг него. Экранируй двойные кавычки и переносы строк внутри значений.
 {"status":"answered","answer":"Краткий ответ","citations":[{"index":0,"quote":"Дословный отрывок"}]}
 или {"status":"insufficient_evidence","answer":null,"citations":[]}.
 """
@@ -207,6 +209,29 @@ _PERSONAL_CLAIM = re.compile(
 )
 
 
+def _question_draft(model, instructions, data):
+    request = HumanMessage(content=json.dumps(data, ensure_ascii=False))
+
+    def generate(prompt):
+        response = model.invoke([SystemMessage(content=prompt), request])
+        return response_object(getattr(response, "content", None))
+
+    draft = generate(instructions)
+    if draft is not None:
+        return draft
+
+    # Оставляем время и на повтор, и на обязательную проверку нового ответа.
+    deadline = getattr(model, "deadline", None)
+    timeout = getattr(model, "timeout", None)
+    if not isinstance(deadline, (int, float)) or not isinstance(timeout, (int, float)):
+        return None
+    if not 0 < 2 * timeout <= deadline - monotonic():
+        return None
+    draft = generate(instructions + "\nСформируй ответ заново. Только один полный JSON-объект "
+                     "по заданной схеме, без Markdown, комментариев и повторов ключей.")
+    return draft if monotonic() + timeout <= deadline else None
+
+
 def answer_document_question(policy, question, model, *, search_query="", mode="document", rules=None,
                              reference_only=False):
     missing = {"status": "insufficient_evidence", "verdict": None, "message": _NOT_FOUND}
@@ -231,11 +256,7 @@ def answer_document_question(policy, question, model, *, search_query="", mode="
     if reference_only:
         instructions += "\n" + _REFERENCE_ONLY
         missing["message"] = "Для личного вывода загрузите заполненный полис. По этому PDF можно уточнить общие условия."
-    response = model.invoke([
-        SystemMessage(content=instructions + "\n" + GUIDANCE.get(policy_product(policy), "")),
-        HumanMessage(content=json.dumps(data, ensure_ascii=False)),
-    ])
-    result = json.loads(response.content)
+    result = _question_draft(model, instructions + "\n" + GUIDANCE.get(policy_product(policy), ""), data)
     if mode == "scenario_set":
         return _scenario_set(sources, fragments, result, model)
     if not isinstance(result, dict) or result.get("status") != "answered":
