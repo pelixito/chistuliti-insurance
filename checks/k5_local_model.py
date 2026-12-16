@@ -9,8 +9,39 @@ from types import SimpleNamespace
 
 import httpx
 
+from policy_analysis.profile import _INSTRUCTIONS as CARD, _GAP_INSTRUCTIONS
+from policy_analysis.document_questions import _INSTRUCTIONS as DOCUMENT
+
+
+def response_format(prompt):
+    """Ограничить форму JSON, оставляя выбор вывода за моделью."""
+    def obj(**fields):
+        return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
+
+    def rows(entry):
+        return {"type": "array", "items": entry}
+
+    text = {"type": "string"}
+    citation = obj(index={"type": "integer"}, quote=text)
+    if prompt.startswith(CARD):
+        row = obj(label=text, value=text, citations=rows(citation))
+        groups = {"fields": rows(row), "risks": rows(row)}
+        if _GAP_INSTRUCTIONS in prompt:
+            groups["coverage_gaps"] = rows(obj(consequence=text, next_step=text, policy=citation, rules=citation))
+        return obj(**groups)
+    if prompt.startswith(DOCUMENT):
+        nullable = {"type": ["string", "null"]}
+        return obj(status={"enum": ["answered", "insufficient_evidence"]}, answer=nullable,
+                   citations=rows(citation), question=nullable)
+    if prompt.startswith("Проверь черновик ответа."):
+        return obj(approved={"type": "boolean"})
+    return "json"
+
 
 class LocalModel:
+    analysis_budget_seconds = 960
+    read_timeout = 300
+
     def __init__(self, client, name):
         models = client.get("/api/tags").raise_for_status().json()["models"]
         entry = next((item for item in models if item["name"] == name), None)
@@ -20,10 +51,13 @@ class LocalModel:
         self.client = client
         self.options = {"num_ctx": 24576, "temperature": 0, "seed": 42, "num_predict": 4000}
         self.settings = {"engine": "ollama-local", "model_digest": entry["digest"],
-                         "format": "json", "options": self.options}
+                         "format": "json + card/document/review schemas", "options": self.options,
+                         "read_timeout": self.read_timeout,
+                         "analysis_budget_seconds": self.analysis_budget_seconds}
 
     def invoke(self, messages):
-        body = {"model": self.name, "stream": False, "format": "json", "options": self.options,
+        body = {"model": self.name, "stream": False, "format": response_format(messages[0].content),
+                "options": self.options,
                 "messages": [{"role": m.role, "content": m.content} for m in messages]}
         reply = self.client.post("/api/chat", json=body).raise_for_status().json()
         if reply.get("done_reason") != "stop" or reply["prompt_eval_count"] >= self.options["num_ctx"] - 1:
@@ -43,7 +77,7 @@ def local_model(name):
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
-        with httpx.Client(base_url="http://" + host, trust_env=False, timeout=180) as client:
+        with httpx.Client(base_url="http://" + host, trust_env=False, timeout=LocalModel.read_timeout) as client:
             for _ in range(60):
                 if server.poll() is not None:
                     raise RuntimeError("Не удалось запустить локальную Ollama")

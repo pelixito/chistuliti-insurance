@@ -15,6 +15,39 @@ from test_retrieval import policy_with_pages
 
 
 class OfflineModel(unittest.TestCase):
+    def test_local_format_allows_empty_findings_and_no_answer(self):
+        from checks.k5_local_model import response_format
+        from policy_analysis.agent.gigachat import SystemMessage
+        from policy_analysis.profile import _INSTRUCTIONS, _GAP_INSTRUCTIONS
+        from policy_analysis.document_questions import _INSTRUCTIONS as qa
+
+        def schema(prompt):
+            return response_format(SystemMessage(prompt).content)["properties"]
+
+        self.assertNotIn("coverage_gaps", schema(_INSTRUCTIONS))
+        gaps = schema(_INSTRUCTIONS + _GAP_INSTRUCTIONS)["coverage_gaps"]
+        self.assertEqual(gaps.get("minItems", 0), 0)
+        self.assertIn("policy", gaps["items"]["required"])
+        self.assertIn("rules", gaps["items"]["required"])
+        self.assertIn("insufficient_evidence", schema(qa)["status"]["enum"])
+        self.assertEqual(response_format("другой запрос"), "json")
+
+    def test_slow_local_draft_still_gets_review_but_site_deadline_stays(self):
+        from checks.k5_local_model import LocalModel
+        from policy_analysis.analysis import WebModel
+        with patch("policy_analysis.analysis.monotonic", return_value=0) as clock:
+            local = LocalModel.__new__(LocalModel)
+            local.invoke = Mock(return_value="checked")
+            pilot = WebModel(local, timeout=35, budget=75)
+            default = WebModel(Recorder(), timeout=35, budget=75)
+            clock.return_value = 110
+            self.assertEqual(pilot.invoke([]), "checked")
+            with self.assertRaises(TimeoutError):
+                default.invoke([])
+            clock.return_value = 960
+            with self.assertRaises(TimeoutError):
+                pilot.invoke([])
+
     def test_only_installed_weights_and_complete_replies(self):
         from checks.k5_local_model import LocalModel
         from policy_analysis.agent.gigachat import HumanMessage
