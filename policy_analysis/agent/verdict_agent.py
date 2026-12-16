@@ -13,7 +13,7 @@ from policy_analysis.conditions import DATE_QUESTION, LOSS_QUESTION, read_case_f
 
 from .clause_explain import validate_clause
 from .response_json import response_object
-from .review import verify_model_answer, verify_verdict_rows
+from .review import verify_model_answer, verify_outside_territory, verify_verdict_rows
 
 
 FACT_CHECK_INSTRUCTIONS = """Оцени применимость каждого пункта по переданным фактам и условиям.
@@ -216,11 +216,11 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
         if (clause.get("outside_territory") and assessment and candidate["kind"] == "exclusion"
                 and candidate["document_kind"] == "policy" and candidate["continuations"]
                 and assessment["status"] == "confirmed"):
-            candidate["condition"] = "outside_territory"
-            draft = {index: assessment}
-            if (_quoted_statement(assessment["evidence"], statements)
-                    and verify_model_answer(model, facts, draft, passages=candidates, scope="verdict")):
-                return draft
+            location = assessment["evidence"]
+            if (_quoted_statement(location, statements)
+                    and all(kind == "policy" for kind in candidate["continuation_kinds"])
+                    and verify_outside_territory(model, statements, location, candidate, candidates)):
+                return {index: assessment}
             return {index: {"status": "unknown", "evidence": None, "question": None,
                             "fact": "Не удалось подтвердить, что место события вне территории страхования. "
                                     "Сверьте границы участка, подъезда и съезда с полисом."}}

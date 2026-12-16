@@ -17,18 +17,23 @@ REGION = "8. Территория страхования – платные уч
 CONTINUATION = "2\nуправлении оператора.\n- подъездные участки и участки съезда с платного участка автомобильной дороги."
 BARRIER = "Врезался в столб. Будет ли выплата?"
 OUTSIDE = "Другой автомобиль задел бампер на парковке. Парковка во дворе, вне платного участка, подъезда и съезда."
+VERIFIED = {"paid_road": "outside", "approach": "outside", "exit": "outside",
+            "restriction": True, "conflict": False}
 
 
 class Offline:
-    def __init__(self, approved=True, status="unknown"):
+    def __init__(self, approved=True, status="unknown", territory=None):
         self.calls = []
         self.approved = approved
         self.status = status
+        self.territory = territory
 
     def invoke(self, messages):
         data = json.loads(messages[-1].content)
         self.calls.append(data)
-        if "required_clause_indices" in data:
+        if data.get("scope") == "territory":
+            reply = self.territory if self.territory is not None else {**VERIFIED, "restriction": self.approved}
+        elif "required_clause_indices" in data:
             reply = {"facts": [{"clause_index": i, "fact": "Оценка.", "status": self.status,
                                 "evidence": data["user_statements"]} for i in data["required_clause_indices"]]}
         else:
@@ -99,12 +104,25 @@ class KaskoConditionsTests(unittest.TestCase):
         self.assertIn("только если", verdict["quote"])
         self.assertIn("съезда", verdict["citations"][-1]["quote"])
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["scope"], "verdict")
-        self.assertEqual(calls[0]["evidence"][0]["condition"], "outside_territory")
+        self.assertEqual(calls[0]["scope"], "territory")
+        self.assertEqual(calls[0]["user_statements"], OUTSIDE)
+        self.assertEqual(calls[0]["policy_condition"], verdict["quote"])
+        self.assertNotIn("restriction", calls[0])
+        self.assertEqual(calls[0]["boundaries"], [q["quote"] for q in verdict["citations"][1:]])
         rejected, checks = self.examine(OUTSIDE, LIMIT, REGION, CONTINUATION, event="parking", approved=False)
         self.assertIsNone(rejected["verdict"])
         self.assertIn("территори", rejected["message"])
         self.assertEqual(len(checks), 1)
+
+    def test_plural_key_is_unambiguous_only_if_singular_absent(self):
+        alt = {**VERIFIED, "restrictions": True}
+        for value in (True, False, "true"):
+            reply = {**alt, "restrictions": value}
+            del reply["restriction"]
+            answer, _ = self.examine(OUTSIDE, LIMIT, REGION, CONTINUATION, event="parking", territory=reply)
+            self.assertEqual(bool(answer["verdict"]), value is True)
+        answer, _ = self.examine(OUTSIDE, LIMIT, REGION, CONTINUATION, event="parking", territory=alt)
+        self.assertIsNone(answer["verdict"])
 
     def test_review_territory_with_rules_context_without_deciding_fault(self):
         from policy_analysis.agent.kasko_conditions import apply_kasko_conditions
@@ -121,8 +139,41 @@ class KaskoConditionsTests(unittest.TestCase):
         self.assertIn("территори", result["message"])
         self.assertNotIn("виновник", result.get("question", "") or "")
         self.assertEqual(len(model.calls), 1)
-        self.assertEqual(set(model.calls[0]["draft"]), {"0"})
-        self.assertEqual(model.calls[0]["evidence"][1]["quote"], other["quote"])
+        self.assertNotIn("draft", model.calls[0])
+        self.assertEqual(model.calls[0]["context"][0]["quote"], other["quote"])
+
+    def test_require_complete_independent_location_review(self):
+        incomplete = dict(VERIFIED)
+        del incomplete["approach"]
+        for reply in ({"approved": True}, {"decisions": {"0": True}}, incomplete,
+                      {**VERIFIED, "paid_road": "inside"}, {**VERIFIED, "approach": "unknown"},
+                      {**VERIFIED, "exit": "inside"}, {**VERIFIED, "conflict": True},
+                      {**VERIFIED, "conflict": 0}, {**VERIFIED, "restriction": 1},
+                      {**VERIFIED, "approved": False}):
+            with self.subTest(reply=reply):
+                result, calls = self.examine(OUTSIDE, LIMIT, REGION, CONTINUATION,
+                                             event="parking", territory=reply)
+                self.assertEqual(len(calls), 1)
+                self.assertIsNone(result["verdict"])
+
+    def test_correction_or_other_insured_area_blocks_location_denial(self):
+        for suffix, extra in [
+                (" Ошибся, парковка входит в территорию страхования.", ""),
+                (" Это неверно.", ""),
+                (" Столкновение произошло на платной дороге.", ""),
+                (" Машина была на участке съезда.", ""),
+                ("", "9. В территорию страхования входят и дворовые парковки."),
+                ("", "9. Действие полиса расширено на дворы."),
+                ("", "9. Территория покрытия расширена на весь город."),
+                ("", "9. Территория страхования — все дороги города."),
+                ("", "9. Страхование распространяется также на стоянки."),
+                ("", "9. Ограничение территории не применяется."),
+                ("", "9. Особые условия.\n10. Полис действует также на городских улицах.")]:
+            with self.subTest(suffix=suffix, extra=extra):
+                pages = [LIMIT, REGION, CONTINUATION] + ([extra] if extra else [])
+                result, calls = self.examine(OUTSIDE + suffix, *pages, event="parking")
+                self.assertIsNone(result["verdict"])
+                self.assertFalse(any(c.get("scope") == "territory" for c in calls))
 
     def test_territory_requires_all_components_and_unambiguous_description(self):
         for facts, pages in [
@@ -152,7 +203,7 @@ class KaskoConditionsTests(unittest.TestCase):
                                              CONTINUATION, event="parking")
                 self.assertEqual(result["status"], "decided", result)
                 self.assertEqual(result["verdict"]["outcome"], "denied")
-                self.assertEqual(next(iter(calls[-1]["draft"].values()))["evidence"], location)
+                self.assertEqual(calls[-1]["location"], location)
 
     def test_other_participants_and_contradictory_answers_do_not_authorize_denial(self):
         for tail in (" Я столкнулся с другой машиной.", " Участвовали 2 автомобиля.",

@@ -45,7 +45,17 @@ _OUTSIDE = re.compile(
 )
 _INSIDE = re.compile(
     r"\b(?:на (?:застрахованном|платном|включ[её]нном|подъездном) участке|"
-    r"на (?:подъезде|съезде)|в пределах территории|на территории страхования)\b", re.I,
+    r"на (?:подъезде|съезде|участке съезда|платной (?:трассе|дороге))|"
+    r"в пределах территории|на территории страхования|входит в территорию)\b", re.I,
+)
+_CORRECTION = re.compile(
+    r"\b(?:ошиб\w*|перепутал\w*|поправ\w*|исправля\w*|на самом деле|неверно|не так|"
+    r"вс[её]-таки|опроверг\w*|неправда|не помню|могу ошибаться)\b", re.I,
+)
+_OTHER_AREA = re.compile(
+    r"\b(?:в отступление|особые условия|парков\w*|двор\w*|стоянк\w*|расшир\w*[^.;]{0,80}территори\w*|"
+    r"территория (?:страхования|покрытия) (?:[-–—:] ?)+(?!платные участки|[-–— ])\w+|"
+    r"территори\w*[^.;]{0,80}(?:расшир\w*|дополн\w*|не применя\w*|отмен\w*|также|входят))\b", re.I,
 )
 
 
@@ -106,7 +116,7 @@ def _single_participant(policy, clauses, facts):
 def _territory(policy, facts):
     statements = user_statements(facts)
     evidence = _statement(_OUTSIDE, statements)
-    if (not evidence or _UNCERTAIN.search(statements) or _INSIDE.search(statements)
+    if (not evidence or _UNCERTAIN.search(statements) or _INSIDE.search(statements) or _CORRECTION.search(statements)
             or re.search(r"\b(?:не|нет|ни|ли|якобы)\b", evidence, re.I)):
         return None
     fragments = policy.clause_fragments
@@ -130,8 +140,7 @@ def _territory(policy, facts):
             or re.search(r"\b(?:парков\w*|двор\w*|стоянк\w*|дополнительно)\b", definition, re.I)
             or re.search(r"(?m)^\s*[-–—]\s*(?!подъездные|платные)\w", region[-1].text, re.I)):
         return None
-    if any(re.search(r"\b(?:расшир\w*|в отступление|особые условия)\b", f.text, re.I)
-           and re.search(r"\b(?:территори\w*|парков\w*|двор\w*)\b", f.text, re.I) for f in fragments):
+    if any(_OTHER_AREA.search(" ".join(f.text.split())) for f in fragments):
         return None
     fragment, restriction = limits[0]
     primary = _source(policy, fragment, restriction)
