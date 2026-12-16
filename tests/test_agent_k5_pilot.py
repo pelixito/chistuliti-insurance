@@ -26,6 +26,11 @@ class OfflineModel(unittest.TestCase):
 
         self.assertNotIn("coverage_gaps", schema(_INSTRUCTIONS))
         gaps = schema(_INSTRUCTIONS + _GAP_INSTRUCTIONS)["coverage_gaps"]
+        for prompt in (_INSTRUCTIONS, _INSTRUCTIONS + _GAP_INSTRUCTIONS):
+            self.assertEqual(schema(prompt)["fields"]["maxItems"], 5)
+            self.assertEqual(schema(prompt)["risks"]["maxItems"], 5)
+            self.assertEqual(schema(prompt)["risks"]["items"]["properties"]["citations"]["maxItems"], 2)
+        self.assertEqual(gaps["maxItems"], 2)
         self.assertEqual(gaps.get("minItems", 0), 0)
         self.assertIn("policy", gaps["items"]["required"])
         self.assertIn("rules", gaps["items"]["required"])

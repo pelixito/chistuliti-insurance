@@ -18,21 +18,21 @@ def response_format(prompt):
     def obj(**fields):
         return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
-    def rows(entry):
-        return {"type": "array", "items": entry}
+    def rows(entry, limit):
+        return {"type": "array", "items": entry, "maxItems": limit}
 
     text = {"type": "string"}
     citation = obj(index={"type": "integer"}, quote=text)
     if prompt.startswith(CARD):
-        row = obj(label=text, value=text, citations=rows(citation))
-        groups = {"fields": rows(row), "risks": rows(row)}
+        row = obj(label=text, value=text, citations=rows(citation, 2))
+        groups = {"fields": rows(row, 5), "risks": rows(row, 5)}
         if _GAP_INSTRUCTIONS in prompt:
-            groups["coverage_gaps"] = rows(obj(consequence=text, next_step=text, policy=citation, rules=citation))
+            groups["coverage_gaps"] = rows(obj(consequence=text, next_step=text, policy=citation, rules=citation), 2)
         return obj(**groups)
     if prompt.startswith(DOCUMENT):
         nullable = {"type": ["string", "null"]}
         return obj(status={"enum": ["answered", "insufficient_evidence"]}, answer=nullable,
-                   citations=rows(citation), question=nullable)
+                   citations=rows(citation, 8), question=nullable)
     if prompt.startswith("Проверь черновик ответа."):
         return obj(approved={"type": "boolean"})
     return "json"
@@ -49,8 +49,9 @@ class LocalModel:
             raise ValueError("Нужна установленная локальная модель Ollama")
         self.name = name
         self.client = client
-        self.options = {"num_ctx": 24576, "temperature": 0, "seed": 42, "num_predict": 4000}
+        self.options = {"num_ctx": 24576, "temperature": 0, "seed": 42, "num_predict": 6144}
         self.settings = {"engine": "ollama-local", "model_digest": entry["digest"],
+                         "profile_limits": {"fields": 5, "risks": 5, "coverage_gaps": 2, "citations_per_row": 2},
                          "format": "json + card/document/review schemas", "options": self.options,
                          "read_timeout": self.read_timeout,
                          "analysis_budget_seconds": self.analysis_budget_seconds}
@@ -59,7 +60,17 @@ class LocalModel:
         body = {"model": self.name, "stream": False, "format": response_format(messages[0].content),
                 "options": self.options,
                 "messages": [{"role": m.role, "content": m.content} for m in messages]}
+        if messages[0].content.startswith(CARD):
+            body["messages"][0]["content"] += (
+                "\nСоставь короткую карточку. Верни до пяти разных полей и до пяти важных рисков. "
+                "Не повторяй выводы. На каждый вывод дай одну или две цитаты. "
+                "Цитируй только нужную часть условия с необходимыми оговорками. "
+                "Оставляй списки пустыми, когда нет подтверждения."
+            )
         reply = self.client.post("/api/chat", json=body).raise_for_status().json()
+        if messages[0].content.startswith(CARD):
+            print("Карточка, токенов на входе и выходе", reply.get("prompt_eval_count"),
+                  reply.get("eval_count"), reply.get("done_reason"), flush=True)
         if reply.get("done_reason") != "stop" or reply["prompt_eval_count"] >= self.options["num_ctx"] - 1:
             raise ValueError("Неполный запрос или ответ локальной модели")
         return SimpleNamespace(content=reply["message"]["content"])
