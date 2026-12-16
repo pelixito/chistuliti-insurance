@@ -167,6 +167,36 @@ class CoverageGapTests(unittest.TestCase):
             profile(policy, rules, model)
             self.assertFalse(any("Маркер" in p["text"] for p in model.requests[0]["passages"]))
 
+    def test_long_rule_point_is_kept_whole_without_its_inline_references(self):
+        from policy_analysis.profile import _referenced_fragments
+        policy = policy_with_pages("1. КАСКО согласно п. 8.2 Правил.")
+        rules = policy_with_pages("п.8.2 настоящих Правил.", "8.2. " + "Условие действует. " * 70,
+                                  "п.8.2 настоящих Правил, включая оговорку.")
+        chosen = _referenced_fragments(policy, rules)
+        self.assertGreater(len(rules.clause_fragments), 3)
+        self.assertEqual(list(chosen["rules"].values()), list(rules.clause_fragments[1:-1]))
+        self.assertEqual(list(chosen["policy"].values()), list(policy.clause_fragments))
+        for texts in (("п.8.2 настоящих Правил.",), ("8.2. Первый.", "8.2. Второй."),
+                      ("8.2. " + "Условие действует. " * 500,)):
+            self.assertEqual(_referenced_fragments(policy, policy_with_pages(*texts)),
+                             {"policy": {}, "rules": {}})
+
+    def test_pairs_can_use_reserve_without_partial_rule_or_extra_context(self):
+        from policy_analysis.profile import _referenced_fragments
+        policy = policy_with_pages(*(f"{i}. КАСКО по п. {i}.1 Правил. " + "Текст " * 105
+                                     for i in range(1, 16)))
+        rules = policy_with_pages(*(f"{i}.1. " + "Строка " * 100 for i in range(1, 16)))
+        chosen = _referenced_fragments(policy, rules)
+        self.assertGreaterEqual(len(chosen["rules"]), 10)
+        self.assertEqual(set(chosen["rules"]), set(chosen["policy"]))
+        for group in chosen.values():
+            self.assertLessEqual(sum(len(f.text) for f in group.values()), 8000)
+        model = Recorder()
+        profile(policy, rules, model)
+        for kind in chosen:
+            texts = {p["text"] for p in model.requests[0]["passages"] if p["kind"] == kind}
+            self.assertTrue(all(f.text in texts for f in chosen[kind].values()))
+
     def test_unrelated_named_option_or_clause_is_not_a_gap_even_when_approved(self):
         for number, name, accepted in (("8.2", "Стихия", True), ("8.20", "Стихия", False),
                                        ("8.2", "Стекло", False)):

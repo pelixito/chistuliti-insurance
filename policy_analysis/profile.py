@@ -292,27 +292,48 @@ def _document_hints(policy, rules, sources, fragments, product_notice):
                    "citations": [{"index": index, "quote": fragment.text}]}
 
 
-def _referenced_fragments(policy, rules):
-    """Резервируем меньше половины лимита каждого документа под однозначные ссылки."""
-    numbers = {}
+def _rule_sections(rules):
+    """Сгруппировать продолжения одного пункта, пропустив отсылки в начале строки."""
+    sections = {}
     for index, fragment in enumerate(rules.clause_fragments):
         number = fragment.source.clause_number
-        if number:
-            numbers[number] = index if number not in numbers else None
+        if not number:
+            continue
+        groups = sections.setdefault(number, [])
+        if (groups and fragment.section_id is not None and groups[-1][-1] == index - 1
+                and rules.clause_fragments[index - 1].section_id == fragment.section_id):
+            groups[-1].append(index)
+        else:
+            groups.append([index])
+    for number, groups in sections.items():
+        references = re.compile(
+            r"^(?:п\.|пункт\w*)\s*" + re.escape(number) + r"\.?\s+(?:настоящих\s+)?правил\b", re.I
+        )
+        candidates = [g for g in groups if not references.match(rules.clause_fragments[g[0]].text)]
+        if len(candidates) == 1:
+            yield number, candidates[0]
+
+
+def _referenced_fragments(policy, rules):
+    """Резервируем до половины общего объёма каждого документа под целые пары."""
+    numbers = dict(_rule_sections(rules))
     selected = {"policy": {}, "rules": {}}
-    remaining = {"policy": 5500, "rules": 5500}
+    remaining = {"policy": 8000, "rules": 8000}
     for index, fragment in enumerate(policy.clause_fragments):
         for number in _RULE_POINT.findall(fragment.text):
-            target = numbers.get(number)
-            if target is None:
+            targets = numbers.get(number)
+            if not targets:
                 continue
-            pair = (("policy", index, fragment), ("rules", target, rules.clause_fragments[target]))
-            new = [(kind, i, part) for kind, i, part in pair if i not in selected[kind]]
-            if any(len(selected[kind]) >= 9 or len(part.text) > remaining[kind] for kind, _, part in new):
+            new = {
+                "policy": {} if index in selected["policy"] else {index: fragment},
+                "rules": {i: rules.clause_fragments[i] for i in targets if i not in selected["rules"]},
+            }
+            costs = {kind: sum(len(f.text) for f in group.values()) for kind, group in new.items()}
+            if any(len(selected[k]) + len(new[k]) > 16 or costs[k] > remaining[k] for k in new):
                 continue
-            for kind, i, part in new:
-                selected[kind][i] = part
-                remaining[kind] -= len(part.text)
+            for kind in new:
+                selected[kind].update(new[kind])
+                remaining[kind] -= costs[kind]
     return selected
 
 
@@ -324,7 +345,13 @@ def _profile_fragments(document, kind, retrieved, labels, product, *, audit=Fals
                 selected[index] = fragment
     # Повторяющиеся условия могут занять всю основную выдачу. Добавляем до
     # одного пропущенного пункта на тему, сохраняя исходную нумерацию и текст.
+    # Основной отбор берёт до 6000 символов приоритета. Остаток списываем
+    # из существующего резерва для дополнительных условий.
     remaining = 4000
+    for index, fragment in (priority or {}).items():
+        if index not in selected:
+            selected[index] = fragment
+            remaining -= len(fragment.text)
     if kind == "policy" and audit:
         for index, fragment in enumerate(document.clause_fragments):
             if index not in selected and len(fragment.text) <= remaining and _SPECIAL_TERMS.search(fragment.text):
