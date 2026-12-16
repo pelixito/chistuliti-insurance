@@ -219,7 +219,11 @@ def read_linked_rules(policy, payload):
     return rules if matches_rule_edition(rules, edition, policy) else None
 
 
-def analyze(payload, model_factory):
+def analyze(payload, model_factory, *, policy_only=False):
+    """Режим сравнения задаёт локальный прогон. Не читаем его из запроса сайта."""
+    def resolve_rules(policy):
+        return None if policy_only else read_linked_rules(policy, payload)
+
     if not isinstance(payload, dict):
         raise RequestError(400, "Передайте описание события.")
     event_id = payload.get("event_id")
@@ -229,11 +233,13 @@ def analyze(payload, model_factory):
         policy = read_uploaded_policy(payload)
         if card := non_personal_card(policy):
             return card
-        rules = read_linked_rules(policy, payload)
+        rules = resolve_rules(policy)
         model = WebModel(model_factory(), timeout=35, budget=75)
         model.stage = "карточка полиса"
         try:
             card = profile(policy, rules, model)
+            if policy_only:
+                return card
             required, edition = rule_reference(policy)
             link = lookup_link(policy)
             if link and rules and not rules.source_url:
@@ -272,7 +278,7 @@ def analyze(payload, model_factory):
         model = WebModel(model_factory(), timeout=35, budget=75)
         model.stage = "симуляция происшествий"
         try:
-            rules = read_linked_rules(policy, payload)
+            rules = resolve_rules(policy)
             answer = answer_document_question(
                 policy, "Страховые случаи, объекты, риски, условия покрытия, ограничения и исключения",
                 model, mode="scenario_set", rules=rules,
@@ -320,8 +326,8 @@ def analyze(payload, model_factory):
         hint = card["risks"][0]
         return {"status": "insufficient_evidence", "verdict": None, "citations": hint["citations"],
                 "message": f"{card['rules_notice']} {hint['value']}"}
-    required_rules, edition = rule_reference(policy)
-    link = lookup_link(policy)
+    required_rules, edition = (False, None) if policy_only else rule_reference(policy)
+    link = None if policy_only else lookup_link(policy)
     if event_id in SUPPORTED_EVENTS and required_rules and edition is None and not link:
         if followup := acceptance_followup(policy, payload):
             return followup
@@ -336,7 +342,7 @@ def analyze(payload, model_factory):
         if event_id in ("document_question", "simulation", "unclear", "unsupported"):
             model.stage = "ответ по договору"
             try:
-                options = {"search_query": search_query, "rules": read_linked_rules(policy, payload)}
+                options = {"search_query": search_query, "rules": resolve_rules(policy)}
                 if event_id != "document_question":
                     options["mode"] = "simulation" if event_id == "simulation" else "case"
                 answer = answer_document_question(policy, facts, model, **options)

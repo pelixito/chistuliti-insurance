@@ -1,0 +1,133 @@
+"""Пакетный прогон без реальных PDF, ключей и сети."""
+
+import json
+import unittest
+from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+from policy_analysis.analysis import analyze
+from test_agent_audit import Recorder
+from test_retrieval import policy_with_pages
+
+
+class OfflineModel(unittest.TestCase):
+    def test_only_installed_weights_and_complete_replies(self):
+        from checks.k5_local_model import LocalModel
+        from policy_analysis.agent.gigachat import HumanMessage
+        client = Mock()
+        client.get.return_value.raise_for_status.return_value.json.return_value = {
+            "models": [{"name": "local:7b", "digest": "1" * 64, "size": 5000000000}]
+        }
+        with self.assertRaises(ValueError):
+            LocalModel(client, "remote:cloud")
+        client.post.assert_not_called()
+        model = LocalModel(client, "local:7b")
+        data = {"message": {"content": "{}"}, "done_reason": "stop", "prompt_eval_count": 40}
+        client.post.return_value.raise_for_status.return_value.json.return_value = data
+        self.assertEqual(model.invoke([HumanMessage("Пример")]).content, "{}")
+        self.assertEqual(client.post.call_args.args[0], "/api/chat")
+        data["done_reason"] = "length"
+        with self.assertRaises(ValueError):
+            model.invoke([HumanMessage("Пример")])
+
+
+class PolicyOnly(unittest.TestCase):
+    def test_baseline_is_internal_and_never_resolves_rules(self):
+        policy = policy_with_pages("1. КАСКО. Действуют правила страхования.")
+        rules = replace(policy_with_pages("2. Правила. Ущерб от града."), document_id="b" * 64)
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), patch(
+            "policy_analysis.analysis.read_linked_rules", return_value=rules
+        ) as resolve, patch("policy_analysis.analysis.lookup_link", side_effect=AssertionError):
+            model = Recorder()
+            analyze({"mode": "profile"}, lambda: model, policy_only=True)
+            self.assertEqual({p["kind"] for p in model.requests[0]["passages"]}, {"policy"})
+            with patch("policy_analysis.analysis.select_policy_clauses", return_value=[]) as select:
+                analyze({"facts": "Град", "event_id": "hail"}, Recorder, policy_only=True)
+                self.assertIsNone(select.call_args.kwargs["linked_rules"])
+            resolve.assert_not_called()
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), patch(
+            "policy_analysis.analysis.read_linked_rules", return_value=rules
+        ) as resolve:
+            analyze({"mode": "profile", "policy_only": True}, Recorder)
+            resolve.assert_called_once()
+
+
+class Pilot(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.path = self.root / "sample.zip"
+        self.inputs = {"version": "k5-three-lines-pilot-v2", "sources": {}, "cases": []}
+        self.template = {"input_version": self.inputs["version"], "auditor_enabled": None,
+                         "configuration": {}, "cases": []}
+        for product, prefix in (("КАСКО", "KASKO"), ("ОСАГО", "OSAGO"), ("ДМС", "DMS")):
+            names = [prefix + ".pdf"]
+            if product != "ОСАГО":
+                names.append(prefix + "-rules.pdf")
+            for name in names:
+                self.inputs["sources"][name] = {"path": "sources/" + name, "sha256": sha256(name.encode()).hexdigest()}
+            for i in range(5):
+                key = f"{prefix}-{i + 1:02}"
+                self.inputs["cases"].append({"id": key, "product": product, "source_files": names,
+                                             "question": "Что делать?", "follow_up_facts": "Факт " + key})
+                self.template["cases"].append({"id": key, "response": None, "error": None})
+
+    def pack(self):
+        from checks.k5_pilot import load_pack
+        with ZipFile(self.path, "w") as archive:
+            for name in self.inputs["sources"]:
+                archive.writestr("sources/" + name, name.encode())
+            archive.writestr("cases.json", json.dumps(self.inputs))
+            archive.writestr("result-template.json", json.dumps(self.template))
+        return load_pack(self.path)
+
+    def test_corrupt_mixed_and_duplicate_inputs_stop_before_inference(self):
+        self.template["input_version"] = "v1"
+        with self.assertRaises(ValueError):
+            self.pack()
+        self.template["input_version"] = self.inputs["version"]
+        self.template["cases"][1]["id"] = "KASKO-01"
+        with self.assertRaises(ValueError):
+            self.pack()
+        self.template["cases"][1]["id"] = "KASKO-02"
+        self.inputs["sources"]["KASKO.pdf"]["sha256"] = "0" * 64
+        with self.assertRaises(ValueError):
+            self.pack()
+
+    def test_two_modes_same_batch_preserve_errors_cards_and_raw_answers(self):
+        from checks.k5_pilot import run_batch, save_results
+        bundle = self.pack()
+        calls = []
+        def answer(payload, factory, *, policy_only):
+            self.assertEqual("rules_document" in payload, not policy_only and payload["filename"] != "OSAGO.pdf")
+            calls.append((policy_only, payload.get("facts")))
+            if "mode" in payload:
+                return {"status": "ok", "risks": [{"label": "Пример", "citations": [{"quote": "Пример"}]}]}
+            if payload["facts"].endswith("DMS-02"):
+                raise ValueError("private content")
+            return {"status": "answered", "message": "Сырой ответ", "question": "Где?"}
+
+        results = []
+        with patch("checks.k5_pilot.analyze", side_effect=answer), patch("builtins.print"):
+            for enabled in (False, True):
+                result = run_batch(bundle, enabled, Recorder, {"commit": "test"})
+                self.assertEqual(result["auditor_enabled"], enabled)
+                self.assertEqual(len(result["cases"]), 15)
+                response = result["cases"][0]["response"]
+                self.assertEqual(response["answer"]["question"], "Где?")
+                self.assertEqual(response["profile"]["risks"][0]["citations"][0]["quote"], "Пример")
+                self.assertTrue(result["cases"][11]["error"])
+                self.assertNotIn("private content", str(result))
+                results.append(result)
+        self.assertEqual(len(calls), 36)
+        self.assertEqual([x for mode, x in calls if mode], [x for mode, x in calls if not mode])
+        self.assertIn((True, "Что делать?\n\nФакт KASKO-01"), calls)
+        out = self.root / "pilot"
+        save_results(out, *results)
+        for file, result in zip(("baseline.json", "audited.json"), results):
+            self.assertEqual(json.loads((out / file).read_bytes()), result)
+        with self.assertRaises(FileExistsError):
+            save_results(out, *results)
