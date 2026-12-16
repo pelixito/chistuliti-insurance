@@ -11,7 +11,8 @@ from .context import incident_reported
 from policy_analysis.conditions import DATE_QUESTION, LOSS_QUESTION, read_case_facts
 
 from .clause_explain import validate_clause
-from .review import verify_model_answer
+from .response_json import response_object
+from .review import verify_model_answer, verify_verdict_rows
 
 
 FACT_CHECK_INSTRUCTIONS = """Оцени применимость каждого пункта по переданным фактам и условиям.
@@ -29,6 +30,7 @@ refuted означает, что факты исключают применен�
 Для исключения (kind=exclusion) ответь на вопрос «произошло ли указанное обстоятельство?».
 Если оно произошло, верни confirmed, даже когда пункт запрещает выплату. Решение примет программа.
 Для confirmed и refuted скопируй в evidence дословный фрагмент ТОЛЬКО из user_statements.
+Сохраняй отрицания и оговорки. Отсутствие сведений не доказывает неприменимость исключения.
 Никогда не копируй в evidence пункт из clauses или вопрос помощника. Если факта нет, верни unknown.
 Например, при user_statements «Ветер повредил дверь.» и пункте «Покрывается ущерб от ветра.»
 правильное evidence — «Ветер повредил дверь.». В fact пиши только краткое объяснение на русском.
@@ -148,9 +150,57 @@ def insufficient(message, question=None):
     return result
 
 
+_MODIFIER = re.compile(
+    r"\b(?:не|нет|ни|без|вне|отсутств\w*|возможно|вероятно|предположительно|кажется|если|может быть)\b", re.I,
+)
+# Для этих простых исключений известны и условие, и точный вопрос к нему.
+_DIRECT_EXCLUSIONS = (
+    (r"во время соревнований", r"\bсоревнован", r"\b(?:вне|без) соревнован|\bне участвова"),
+    (r"при обоюдной вине(?: участников ДТП)?", r"\bобоюдн", r"\bне установлен[аоы]?\b"),
+)
+
+
+def _quoted_statement(evidence, statements):
+    """Не принимать часть слова или цитату, из которой вырезано соседнее отрицание."""
+    if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 1000:
+        return False
+    phrase = evidence.strip()
+    pattern = r"(?<!\w)" + re.escape(phrase) + (r"(?!\w)" if phrase[-1].isalnum() else "")
+    for match in re.finditer(pattern, statements):
+        prefix = re.split(r"[.!?;\n]", statements[:match.start()])[-1]
+        suffix = re.split(r"[.!?;,\n]", statements[match.end():], 1)[0] if phrase[-1] not in ".!?" else ""
+        if not _MODIFIER.search(prefix) and not _MODIFIER.search(suffix):
+            return True
+    return False
+
+
+def _consistent_exclusion(candidate, status, evidence, facts):
+    """Противоречие блокирует вывод. Само совпадение слов не подтверждает исключение."""
+    for condition, topic, negative in _DIRECT_EXCLUSIONS:
+        if not re.search(rf"\b{condition}\.?\s*$", candidate["quote"], re.I):
+            continue
+        if re.fullmatch(r"(?:да|нет)[.!]?", evidence.strip(), re.I):
+            questions = re.findall(r"(?m)^Уточнение\. Вопрос: (.+)\nОтвет пользователя: (.+)$", facts)
+            answer = evidence.strip().casefold().rstrip(".!")
+            return (answer == "да") == (status == "confirmed") and any(
+                question in TRUSTED_QUESTIONS and re.search(topic, question, re.I)
+                and reply.casefold().rstrip(".!") == answer for question, reply in questions
+            )
+        if re.search(r"\?|\b(?:возможно|вероятно|предположительно|кажется|если|не знаю|не уверен\w*)\b", evidence, re.I):
+            return False
+        mentions = [part for part in re.split(r"[.!;,\n]", evidence) if re.search(topic, part, re.I)]
+        if status == "confirmed":
+            return bool(mentions) and not any(_MODIFIER.search(part) for part in mentions)
+        return bool(mentions) and all(re.search(rf"\b(?:нет|не было|отсутств\w*)\b|{negative}", part, re.I)
+                                      for part in mentions)
+    return True
+
+
 def assess_clauses(event_id, facts, clauses, model, required_facts):
     candidates = [
         {"index": index, "kind": clause["kind"], "quote": clause["quote"],
+         "document_kind": clause["source"].get("document_kind"),
+         "continuation_kinds": [item["source"].get("document_kind") for item in clause.get("supporting_quotes", [])],
          "continuations": [item["quote"] for item in clause.get("supporting_quotes", [])]}
         for index, clause in enumerate(clauses) if clause["kind"] in ("coverage", "exclusion")
     ]
@@ -165,7 +215,9 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
         SystemMessage(content=FACT_CHECK_INSTRUCTIONS),
         HumanMessage(content=json.dumps(data, ensure_ascii=False)),
     ])
-    parsed = json.loads(response.content)
+    parsed = response_object(response.content)
+    if parsed is None:
+        raise ValueError("Нужен один объект с оценками условий")
     entries = parsed["facts"]
     if not isinstance(entries, list):
         raise ValueError("facts должен быть списком")
@@ -182,8 +234,11 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
         if status not in ("confirmed", "refuted", "unknown"):
             raise ValueError("Некорректный статус условия")
         evidence = entry.get("evidence")
-        if status != "unknown" and (not isinstance(evidence, str) or not evidence.strip() or
-                                    len(evidence) > 1000 or evidence.strip() not in statements):
+        if status != "unknown" and (
+            not _quoted_statement(evidence, statements)
+            or (clauses[index]["kind"] == "exclusion"
+                and not _consistent_exclusion(by_index[index], status, evidence, facts))
+        ):
             status, question = "unknown", None
             fact = "Не удалось проверить, что вывод основан на вашем описании. Повторите проверку события."
         elif status == "unknown":
@@ -201,15 +256,19 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
     if assessments.keys() != expected:
         raise ValueError("Оценка нужна для каждого условия")
     resolved = {index: item for index, item in assessments.items() if item["status"] != "unknown"}
-    if resolved and not verify_model_answer(model, facts, resolved, passages=candidates, scope="verdict"):
-        # Отбрасываем только отвергнутые выводы. Вопросы по другим пунктам
-        # сформированы программой, а не взяты из непроверенного черновика.
-        for index in resolved:
-            assessments[index] = {
-                "status": "unknown", "question": None,
-                "fact": "Не удалось подтвердить вывод по пунктам договора. "
-                        "Проверьте условия покрытия и исключения перед обращением за выплатой.",
-            }
+    if not resolved:
+        return assessments
+    if len(resolved) == 1:
+        approved = verify_model_answer(model, facts, resolved, passages=candidates, scope="verdict")
+        accepted = set(resolved) if approved else set()
+    else:
+        accepted = verify_verdict_rows(model, facts, resolved, passages=candidates)
+    for index in resolved.keys() - accepted:
+        assessments[index] = {
+            "status": "unknown", "question": None, "evidence": None,
+            "fact": "Не удалось подтвердить вывод по пунктам договора. "
+                    "Проверьте условия покрытия и исключения перед обращением за выплатой.",
+        }
     return assessments
 
 
