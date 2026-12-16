@@ -208,6 +208,22 @@ def assess_clauses(event_id, facts, clauses, model, required_facts):
     by_index = {clause["index"]: clause for clause in candidates}
     indices = list(by_index)
     statements = user_statements(facts)
+    # Условие о границах сформулировано положительно («только в пределах»).
+    # Проверяем конкретное нарушение, сохраняя остальные пункты для проверки оговорок.
+    for index, candidate in by_index.items():
+        clause = clauses[index]
+        assessment = clause.get("condition_assessment")
+        if (clause.get("outside_territory") and assessment and candidate["kind"] == "exclusion"
+                and candidate["document_kind"] == "policy" and candidate["continuations"]
+                and assessment["status"] == "confirmed"):
+            candidate["condition"] = "outside_territory"
+            draft = {index: assessment}
+            if (_quoted_statement(assessment["evidence"], statements)
+                    and verify_model_answer(model, facts, draft, passages=candidates, scope="verdict")):
+                return draft
+            return {index: {"status": "unknown", "evidence": None, "question": None,
+                            "fact": "Не удалось подтвердить, что место события вне территории страхования. "
+                                    "Сверьте границы участка, подъезда и съезда с полисом."}}
     data = {"event_id": event_id, "facts": facts, "required_clause_indices": indices,
             "clauses": candidates, "user_statements": statements}
     if required_facts is not None:

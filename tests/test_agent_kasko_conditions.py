@@ -98,9 +98,31 @@ class KaskoConditionsTests(unittest.TestCase):
         self.assertEqual([q["source"]["page"] for q in verdict["citations"]], [2, 3, 4])
         self.assertIn("только если", verdict["quote"])
         self.assertIn("съезда", verdict["citations"][-1]["quote"])
-        self.assertEqual(len(calls), 2)
-        rejected, _ = self.examine(OUTSIDE, LIMIT, REGION, CONTINUATION, event="parking", approved=False)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["scope"], "verdict")
+        self.assertEqual(calls[0]["evidence"][0]["condition"], "outside_territory")
+        rejected, checks = self.examine(OUTSIDE, LIMIT, REGION, CONTINUATION, event="parking", approved=False)
         self.assertIsNone(rejected["verdict"])
+        self.assertIn("территори", rejected["message"])
+        self.assertEqual(len(checks), 1)
+
+    def test_review_territory_with_rules_context_without_deciding_fault(self):
+        from policy_analysis.agent.kasko_conditions import apply_kasko_conditions
+        from policy_analysis.agent.verdict_agent import run_agent
+        policy = policy_with_pages("Полис КАСКО", LIMIT, REGION, CONTINUATION)
+        clauses = []
+        apply_kasko_conditions(policy, clauses, "parking", OUTSIDE)
+        other = {**clauses[0], "quote": "Повреждение на парковке при неизвестном виновнике.",
+                 "source": {**clauses[0]["source"], "document_kind": "rules"}}
+        del other["condition_assessment"]
+        model = Offline(approved=False, status="confirmed")
+        result = run_agent("parking", OUTSIDE, clauses + [other], model, ask_questions=True)
+        self.assertIsNone(result["verdict"])
+        self.assertIn("территори", result["message"])
+        self.assertNotIn("виновник", result.get("question", "") or "")
+        self.assertEqual(len(model.calls), 1)
+        self.assertEqual(set(model.calls[0]["draft"]), {"0"})
+        self.assertEqual(model.calls[0]["evidence"][1]["quote"], other["quote"])
 
     def test_territory_requires_all_components_and_unambiguous_description(self):
         for facts, pages in [

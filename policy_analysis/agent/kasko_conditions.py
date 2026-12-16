@@ -139,9 +139,11 @@ def _territory(policy, facts):
     if evidence.casefold().rstrip(".!;").endswith("вне платного участка"):
         return _condition(primary, support, "Полис включает также подъездные участки и участки съезда.",
                           None, LOCATION)
-    return _condition(primary, support,
-                      "Событие произошло вне территории страхования. Полис действует только в её пределах.",
-                      evidence)
+    condition = _condition(primary, support,
+                           "Событие произошло вне территории страхования. Полис действует только в её пределах.",
+                           evidence)
+    condition["outside_territory"] = True
+    return condition
 
 
 def apply_kasko_conditions(policy, clauses, event_id, facts):

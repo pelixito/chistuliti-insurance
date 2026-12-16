@@ -70,8 +70,16 @@ def verify_verdict_rows(model, facts, draft, *, passages):
     expected = {str(index): index for index in draft}
     payload = {"scope": "verdict", "question": facts, "user_statements": user_statements(facts),
                "draft": draft, "evidence": passages}
+    instructions = _VERDICT_REVIEW
+    if any(p.get("condition") == "outside_territory" for p in passages):
+        instructions += """
+Для outside_territory проверяется нарушение границы. Условие «только в пределах»
+нарушено, если событие явно произошло вне всей указанной территории. Сверь каждый
+вид участка, в том числе подъезд и съезд, с описанием места. Проверь все оговорки
+и расширения в evidence. При неполных или противоречивых данных отклони вывод.
+Не требуй доказательств вины водителя для установления места события."""
     response = model.invoke([
-        SystemMessage(content=_VERDICT_REVIEW + "\nКлючи внутри decisions — " + ", ".join(expected) + "."),
+        SystemMessage(content=instructions + "\nКлючи внутри decisions — " + ", ".join(expected) + "."),
         HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
     ])
     result = response_object(getattr(response, "content", None))

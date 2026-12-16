@@ -71,6 +71,14 @@ class OsagoReferenceTests(unittest.TestCase):
                 self.assertIn(word, self.calls[0][1]["question"].lower())
                 self.assertNotIn(question, self.calls[0][1]["question"])
 
+    def test_unknown_damage_seeks_definition_without_inferring_a_cause(self):
+        question = "На стоянке обнаружил вмятину. Причина неизвестна. ОСАГО поможет?"
+        self.ask(policy_with_pages(TITLE, CASE), question=question, clauses=("7.2",))
+        topic = self.calls[0][1]["question"].lower()
+        self.assertIn("ответственност", topic)
+        self.assertIn("страхов", topic)
+        self.assertNotIn("виновник", topic)
+
     def test_specific_procedural_question_keeps_its_topic(self):
         question = "Сколько дней отводится на осмотр повреждённого автомобиля?"
         self.ask(policy_with_pages(TITLE, CASE), question=question, clauses=("7.2",), approval=False)
