@@ -31,6 +31,26 @@ class VerdictModel:
 
 
 class VerdictReviewTests(unittest.TestCase):
+    def test_reference_to_an_exclusion_alone_cannot_decide_either_outcome(self):
+        from policy_analysis.agent.verdict_agent import resolve_assessments
+        texts = ["Не являются страховыми случаями события, указанные в п.3.5 Правил страхования.",
+                 "2. Не являются страховыми случаями события, перечисленные в пункте 8.2 Правил."]
+        for text in texts:
+            for status in ("confirmed", "refuted"):
+                with self.subTest(text=text, status=status):
+                    exclusion = {"kind": "exclusion", "quote": text, "source": {"document_kind": "policy"},
+                                 "deductible_rub": None, "limit_rub": None}
+                    clauses = [{**exclusion, "kind": "coverage", "quote": COVER}, exclusion]
+                    assessments = {0: item(0, "confirmed"), 1: item(1, status)}
+                    reply = resolve_assessments(clauses, assessments, {}, True)
+                    self.assertIsNone(reply["verdict"])
+                    self.assertEqual(reply["citations"][0]["quote"], text)
+                    self.assertIn("отсылк", reply["message"].lower())
+                    clauses.append({**exclusion, "quote": COMPETITION})
+                    assessments[2] = item(2, "confirmed", "Участие в соревнованиях.")
+                    self.assertEqual(resolve_assessments(clauses, assessments, {}, True)["verdict"]["quote"],
+                                     COMPETITION)
+
     def evaluate(self, draft, review, *, pages=(COVER, COMPETITION), facts=FACTS, turns=()):
         policy = policy_with_pages(*pages)
         model = VerdictModel({"facts": draft} if isinstance(draft, list) else draft, review)

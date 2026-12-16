@@ -307,6 +307,13 @@ def check_coverage(clause, reason, case_facts):
     return decided("payout", reason, clause)
 
 
+_EXCLUSION_POINTER = re.compile(
+    r"(?:\d+(?:\.\d+)*\.?\s+)?не (?:являются|признаются|считаются) страховыми случаями "
+    r"события, (?:указанные|предусмотренные|перечисленные) в (?:пункте|п\.)\s*"
+    r"\d+(?:\.\d+)*\.? (?:настоящих )?правил(?: страхования)?[.;]?", re.I,
+)
+
+
 def resolve_assessments(clauses, assessments, case_facts, ask_questions):
     missing = []
     payouts = []
@@ -316,6 +323,11 @@ def resolve_assessments(clauses, assessments, case_facts, ask_questions):
         clause = clauses[index]
         status = assessment["status"]
         if clause["kind"] == "exclusion":
+            if _EXCLUSION_POINTER.fullmatch(" ".join(clause["quote"].split())):
+                # Сама отсылка ничего не сообщает о том, какое событие исключено.
+                status = "unknown"
+                assessment = {"fact": "В этом пункте только отсылка к правилам. Сверьте указанный там "
+                                      "перечень исключений с обстоятельствами события.", "question": None}
             if status == "confirmed":
                 return decided("denied", assessment["fact"], clause)
             if status == "unknown":
