@@ -4,7 +4,7 @@ import json
 import re
 
 from .agent.gigachat import HumanMessage, SystemMessage
-from .agent.card_gaps import kasko_card_gaps
+from .agent.card_gaps import explicit_policy_gaps, kasko_card_gaps
 from .agent.card_sources import card_sources, expand_sources, medical_records
 from .agent.acceptance import DATE_HINT, date_condition
 from .agent.product import AUDIT_QUERIES, GENERAL_QUERY, GUIDANCE, product_scope
@@ -638,6 +638,11 @@ def profile(policy, rules, model):
             gaps = _coverage_gaps(items, sources, fragments)
             if product == "kasko":
                 gaps = kasko_card_gaps(policy, rules, gaps)
+    if product in ("kasko", "dms", "osago"):
+        for gap in explicit_policy_gaps(policy):
+            if not any(gap["citations"][0]["quote"] in c["quote"] for row in gaps for c in row["citations"]):
+                gaps.append(gap)
+    if audit or gaps:
         risks = list(_check_exclusions(gaps, extra + risks, sources, fragments))
     else:
         risks = extra + risks

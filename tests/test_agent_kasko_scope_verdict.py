@@ -25,7 +25,7 @@ FACTS = {
 
 class ScopeVerdict(unittest.TestCase):
     def examine(self, event="hail", *, details=DETAILS, facts=None, rules=TERMS, change=None,
-                policy_only=False, competing=False, explanation=True):
+                policy_only=False, competing=False, explanation=True, resolution=None):
         policy = policy_with_pages("1. Полис КАСКО.", SELECTION, *details)
         doc = policy_with_pages(*rules)
         selected = {"number": "6.1.1", "selection": "accident_only"}
@@ -40,7 +40,7 @@ class ScopeVerdict(unittest.TestCase):
             review = change
         model = Reviewer(selected, review)
         fallback = {"approved": explanation} if event == "vandalism" else {"decisions": {"R1": True}}
-        model.responses = iter((selected, review, fallback))
+        model.responses = iter((selected, review, resolution, fallback) if resolution else (selected, review, fallback, fallback))
         pending = {"status": "insufficient_evidence", "message": "Сверьте условия", "verdict": None}
         link = SimpleNamespace(product="kasko", name="Правила", load=lambda: doc)
         clauses = [{"kind": "coverage", "source": {"document_kind": "policy"}}] if competing else []
@@ -51,6 +51,14 @@ class ScopeVerdict(unittest.TestCase):
             answer = analyze({"facts": facts or FACTS[event], "event_id": event},
                              lambda: model, policy_only=policy_only)
         return answer, model.requests, policy, doc
+
+    def test_conflicting_relation_requires_independent_definition_check(self):
+        conflict = {"event": "hail", "event_number": "6.1.3", "accident": "no", "extension": "no",
+                    "conflict": False, "relation": "same"}
+        for matches in (["6.1.3"], ["6.1.1", "6.1.3"], [], ["6.1.1"]):
+            answer, calls, *_ = self.examine(change=conflict, resolution={"matches": matches})
+            self.assertEqual(calls[2]["scope"], "matching_definitions")
+            self.assertEqual(answer["status"] == "decided", matches == ["6.1.3"])
 
     def test_selected_accident_is_not_another_event(self):
         for event, term in (("hail", "град"), ("vandalism", "умышленн"), ("theft", "угон")):

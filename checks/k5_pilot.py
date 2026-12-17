@@ -278,7 +278,7 @@ def main():
                       "rules_corpus": {name: info["sha256"] for name, info in bundle[0]["sources"].items()},
                       "other_settings": {**settings, "input_version": VERSION, "mode": "batch",
                                          "cases_sha256": sha256(json.dumps(bundle[0], sort_keys=True).encode()).hexdigest(),
-                                         "baseline": "Только основной PDF, отдельного поиска пробелов нет",
+                                         "baseline": "Только основной PDF, проверка явно невыбранных рисков",
                                          "osago": "Справочный комплект в обоих режимах, выданного полиса нет"}}
             runs = [run_batch(bundle, enabled, factory, config, profile_factory=profile_factory)
                     for enabled in (False, True)]
