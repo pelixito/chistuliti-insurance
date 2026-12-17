@@ -102,7 +102,7 @@ def _single_participant(policy, clauses, facts):
     answers = [a for q, a in _TURN.findall(facts) if q == PARTICIPANTS]
     if answers:
         evidence = answers[0] if re.fullmatch(r"(?:один|1)(?: участник)?[.!]?", answers[0], re.I) else None
-    if _UNCERTAIN.search(statements) or _MORE.search(statements) or len(answers) > 1:
+    if _UNCERTAIN.search(statements) or _MORE.search(statements) or _CORRECTION.search(statements) or len(answers) > 1:
         evidence = None
     if evidence:
         reason = "В ДТП был один участник. По полису ущерб от такого ДТП исключён."

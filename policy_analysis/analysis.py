@@ -12,6 +12,8 @@ from pydantic import ValidationError
 
 from policy_analysis.agent.claim_basis import cite_selected_basis, same_definition, selected_basis
 from policy_analysis.agent.context import definition, incident_reported
+from policy_analysis.agent.exclusions import extract_exclusions
+from policy_analysis.agent.product_verdict import product_case
 from policy_analysis.agent.gap_candidates import intentional_damage, reviewed_event_scope
 from policy_analysis.agent.kasko_conditions import apply_kasko_conditions
 from policy_analysis.agent.kasko_scope_verdict import reviewed_scope_verdict
@@ -277,12 +279,15 @@ def analyze(payload, model_factory, *, policy_only=False):
     if payload.get("mode") == "profile":
         policy = read_uploaded_policy(payload)
         if card := non_personal_card(policy):
+            if is_rules_document(policy):
+                card["exclusions"] = extract_exclusions(policy)
             return card
         rules = resolve_rules(policy)
         model = WebModel(model_factory(), timeout=35, budget=75)
         model.stage = "карточка полиса"
         try:
             card = profile(policy, rules, model)
+            card["exclusions"] = extract_exclusions(policy, rules)
             if policy_only:
                 return card
             required, edition = rule_reference(policy)
@@ -402,6 +407,17 @@ def analyze(payload, model_factory, *, policy_only=False):
             model.stage = "ответ по договору"
             try:
                 options = {"search_query": search_query, "rules": None if card else resolve_rules(policy)}
+                scenario = product == "osago" and card and is_rules_document(policy)
+                service = product == "dms" and not card
+                if event_id != "simulation" and (scenario or service):
+                    decision = product_case(policy, options["rules"], product, facts, model,
+                                            reference_only=bool(scenario))
+                    if decision is not None:
+                        if decision.get("question") and any(
+                                turn["question"].strip() == decision["question"]
+                                for turn in payload.get("clarifications", [])):
+                            decision.pop("question")
+                        return with_rule_links(decision, options["rules"])
                 if card:
                     options["reference_only"] = True
                 if event_id != "document_question":
@@ -499,7 +515,7 @@ def analyze(payload, model_factory, *, policy_only=False):
                             "message": "Не удалось проверить границы покрытия. Повторите проверку позже."}
         model.stage = "вердикт или проверка фактов"
     if scope_result is not None:
-        if scope_result["status"] == "decided":
+        if scope_result["status"] in ("decided", "answered") or scope_result.get("question"):
             return with_rule_links({**scope_result, "event_id": event_id}, rules)
         result = scope_result
     elif clauses:

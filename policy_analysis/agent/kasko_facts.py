@@ -63,6 +63,15 @@ _NOT_SELECTED = re.compile(
 _NEITHER = _absence(rf"(?:{_CRASH} и {_OPTIONS}|{_OPTIONS} и {_CRASH})")
 
 
+def third_party_reported(evidence):
+    """Одной полицейской записи без описания действий другого лица недостаточно."""
+    for part in re.split(r"[.!?;,\n]+", evidence):
+        text = " ".join(part.casefold().replace("ё", "е").split())
+        if _CONTEXT["vandalism"].fullmatch(_LOCATION.sub("", text)):
+            return True
+    return False
+
+
 def scope_evidence(event: str, facts: str) -> str | None:
     """Вернуть слова пользователя только при трёх явных непротиворечивых утверждениях."""
     if event not in _EVENT or not isinstance(facts, str):

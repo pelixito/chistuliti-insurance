@@ -42,6 +42,20 @@ class Offline:
 
 
 class KaskoConditionsTests(unittest.TestCase):
+    def test_barrier_exclusion_requires_count_and_positive_cover_can_pay(self):
+        incident = "Врезался в отбойник, произошло ДТП."
+        coverage = "2. Страховым случаем является повреждение автомобиля в результате ДТП."
+        pending, _ = self.examine(incident, coverage, ONE, status="confirmed")
+        self.assertIsNone(pending["verdict"])
+        self.assertIn("участник", pending["question"])
+        accepted, _ = self.examine(incident, coverage, status="confirmed")
+        self.assertEqual(accepted["verdict"]["outcome"], "payout")
+        self.assertEqual(accepted["verdict"]["quote"], coverage)
+        refused, _ = self.examine(incident, coverage, status="confirmed", approved=False)
+        self.assertIsNone(refused["verdict"])
+        corrected, _ = self.examine(incident + " Один участник ДТП. Поправка, сведения неверны.", ONE)
+        self.assertIsNone(corrected["verdict"])
+
     def examine(self, facts, *pages, event="accident", turns=(), **options):
         policy = policy_with_pages("Полис КАСКО", *pages)
         model = Offline(**options)

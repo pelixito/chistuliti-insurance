@@ -4,7 +4,7 @@ import json
 import re
 
 from .agent.gigachat import HumanMessage, SystemMessage
-from .agent.gap_candidates import default_range_gap
+from .agent.card_gaps import kasko_card_gaps
 from .agent.card_sources import card_sources, expand_sources, medical_records
 from .agent.acceptance import DATE_HINT, date_condition
 from .agent.product import AUDIT_QUERIES, GENERAL_QUERY, GUIDANCE, product_scope
@@ -636,11 +636,8 @@ def profile(policy, rules, model):
                for fragment in policy.clause_fragments):
             items = expand_sources(draft.get("coverage_gaps"), references, gaps=True)
             gaps = _coverage_gaps(items, sources, fragments)
-            if product == "kasko" and (candidate := default_range_gap(policy, rules)):
-                # Из одного выбора не делаем несколько одинаковых предупреждений.
-                gaps = [candidate] + [gap for gap in gaps if not any(
-                    c["source"] == candidate["citations"][0]["source"] for c in gap["citations"]
-                )]
+            if product == "kasko":
+                gaps = kasko_card_gaps(policy, rules, gaps)
         risks = list(_check_exclusions(gaps, extra + risks, sources, fragments))
     else:
         risks = extra + risks
@@ -662,16 +659,21 @@ def profile(policy, rules, model):
     evidence = [p for p in payload["passages"] if gaps or p["index"] in review_indices
                 or (p["kind"] == "policy" and (check_policy or _SPECIAL_TERMS.search(p["text"])))
                 or (p["kind"], p["page"], p["clause_number"]) in cited]
-    # Диапазон по умолчанию и его подпункты могут находиться за пределами исходной выдачи.
+    # В выдаче может отсутствовать и раздел «Что застраховано?», и подпункт правил.
     for row in gaps:
         for citation in row["citations"]:
             src = citation["source"]
-            if src["document_kind"] == "rules" and not any(
-                p["kind"] == "rules" and p["page"] == src["page"]
+            if not any(
+                p["kind"] == src["document_kind"] and p["page"] == src["page"]
                 and p["clause_number"] == src["clause_number"] and citation["quote"] in p["text"]
                 for p in evidence
             ):
-                evidence.append({"kind": "rules", "text": citation["quote"], "page": src["page"],
+                document = rules if src["document_kind"] == "rules" else policy
+                context = next((f.text for f in document.clause_fragments
+                                if f.source.page_number == src["page"]
+                                and f.source.clause_number == src["clause_number"]
+                                and citation["quote"] in f.text), citation["quote"])
+                evidence.append({"kind": src["document_kind"], "text": context, "page": src["page"],
                                  "clause_number": src["clause_number"]})
     approved = verify_profile_rows(model, review, passages=evidence)
     if not approved:

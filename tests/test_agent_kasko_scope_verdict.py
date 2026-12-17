@@ -25,19 +25,22 @@ FACTS = {
 
 class ScopeVerdict(unittest.TestCase):
     def examine(self, event="hail", *, details=DETAILS, facts=None, rules=TERMS, change=None,
-                policy_only=False, competing=False):
+                policy_only=False, competing=False, explanation=True):
         policy = policy_with_pages("1. Полис КАСКО.", SELECTION, *details)
         doc = policy_with_pages(*rules)
         selected = {"number": "6.1.1", "selection": "accident_only"}
         number = {"hail": "6.1.3", "theft": "6.2", "vandalism": "6.1.2"}[event]
         review = {"event": event, "event_number": number, "accident": "no", "extension": "no",
                   "conflict": False, "relation": "different"}
+        if event == "vandalism":
+            review.update(third_party="yes", police="yes")
         if isinstance(change, dict) and ("number" in change or "selection" in change):
             selected.update(change)
         elif change is not None:
             review = change
         model = Reviewer(selected, review)
-        model.responses = iter((selected, review, {"decisions": {"R1": True}}))
+        fallback = {"approved": explanation} if event == "vandalism" else {"decisions": {"R1": True}}
+        model.responses = iter((selected, review, fallback))
         pending = {"status": "insufficient_evidence", "message": "Сверьте условия", "verdict": None}
         link = SimpleNamespace(product="kasko", name="Правила", load=lambda: doc)
         clauses = [{"kind": "coverage", "source": {"document_kind": "policy"}}] if competing else []
@@ -64,11 +67,17 @@ class ScopeVerdict(unittest.TestCase):
                 self.assertNotIn("facts", calls[0])
                 self.assertNotIn(reply["verdict"]["citations"][-1]["quote"],
                                  [x["text"] for x in calls[0]["evidence"]])
-                self.assertEqual(calls[1]["scope"], "incident_scope")
-                self.assertEqual(calls[1]["selected_event"]["clause_number"], "6.1.1")
-                self.assertIn("ДТП", calls[1]["selected_event"]["text"])
-                self.assertNotEqual(calls[1]["selected_event"]["clause_number"],
-                                    calls[1]["evidence"][-1]["clause_number"])
+                if event == "vandalism":
+                    self.assertEqual(calls[1]["scope"], "incident_cause")
+                    self.assertNotIn("selected_event", calls[1])
+                    self.assertEqual({r["kind"] for r in calls[1]["evidence"]}, {"rules"})
+                    self.assertEqual({r["clause_number"] for r in calls[1]["evidence"]}, {"6.1.1", "6.1.2"})
+                else:
+                    self.assertEqual(calls[1]["scope"], "incident_scope")
+                    self.assertEqual(calls[1]["selected_event"]["clause_number"], "6.1.1")
+                    self.assertIn("ДТП", calls[1]["selected_event"]["text"])
+                    self.assertNotEqual(calls[1]["selected_event"]["clause_number"],
+                                        calls[1]["evidence"][-1]["clause_number"])
                 self.assertIn(FACTS[event], calls[1]["facts"])
                 refs = verdict["citations"]
                 self.assertEqual([c["source"]["page"] for c in refs[:2]], [2, 4])
@@ -78,7 +87,36 @@ class ScopeVerdict(unittest.TestCase):
                     doc = policy if source["document_kind"] == "policy" else rules
                     self.assertIn(c["quote"], doc.pages[source["page"] - 1].text)
                     self.assertTrue(any(c["quote"] == x["text"] for x in
-                                        [calls[1]["selected_event"], *calls[1]["evidence"]]))
+                                        [*calls[0]["evidence"], *calls[1]["evidence"]]))
+
+    def test_conflicting_or_rejected_intent_never_repeats_option_question(self):
+        complete = {"event": "vandalism", "event_number": "6.1.2", "relation": "different",
+                    "accident": "no", "extension": "no", "conflict": False,
+                    "third_party": "yes", "police": "yes"}
+        for update in ({"event_number": "6.1.1"}, {"accident": "yes"}, {"police": "unknown"},
+                       {"extension": "yes"}, {"conflict": 0}, {"third_party": "no"}, {"relation": "same"},
+                       {"event": "accident"}, {"unused": True}):
+            with self.subTest(update=update):
+                reply, calls, *_ = self.examine("vandalism", change={**complete, **update})
+                self.assertIsNone(reply["verdict"])
+                self.assertEqual(reply["status"], "answered")
+                self.assertNotIn("расширени", reply["message"].lower())
+                self.assertNotIn("допопци", reply["message"].lower())
+                self.assertEqual(calls[-1]["scope"], "document")
+                self.assertIn("ДТП", reply["message"])
+                self.assertGreaterEqual(len(reply["citations"]), 4)
+
+    def test_police_record_does_not_identify_a_third_party_by_itself(self):
+        reply, *_ = self.examine("vandalism", facts="Полиция зафиксировала умышленное повреждение. "
+                                                   "ДТП не было. Дополнительных опций нет.")
+        self.assertIsNone(reply["verdict"])
+
+    def test_rejected_explanation_does_not_trigger_another_approval_attempt(self):
+        reply, calls, *_ = self.examine("vandalism", change={"approved": True}, explanation=False)
+        self.assertIsNone(reply["verdict"])
+        self.assertEqual(reply["status"], "insufficient_evidence")
+        self.assertNotIn("опци", reply["question"])
+        self.assertEqual(len(calls), 3)
 
     def test_no_decision_without_two_matching_records_and_specific_facts(self):
         for config in ({"details": ()}, {"details": (*DETAILS, "7. Дополнительно включено стихийное бедствие.")},
