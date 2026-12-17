@@ -13,7 +13,7 @@ _OBJECT = r"(?:машины|автомобиля|тс)"
 _INTENT = rf"умышленное повреждение(?: {_OBJECT}| имущества)?"
 _THEFT = r"(?:угнали|украли|похитили)"
 _EVENT = {
-    "hail": re.compile(rf"(?:град {_DAMAGE} {_PART}|{_PART} (?:{_DAMAGE}о? градом|{_DAMAGE} град))"),
+    "hail": re.compile(rf"(?:градом {_DAMAGE}о {_PART}|град {_DAMAGE} {_PART}|{_PART} (?:{_DAMAGE}о? градом|{_DAMAGE} град))"),
     "theft": re.compile(
         rf"(?:(?:у меня )?(?:{_CAR} {_THEFT}|{_THEFT} {_CAR})|"
         rf"{_POLICE} (?:(?:угон|факт угона)(?: {_OBJECT})?|(?:хищение|кражу|факт хищения|факт кражи) {_OBJECT})|"
@@ -63,6 +63,13 @@ _NOT_SELECTED = re.compile(
 _NEITHER = _absence(rf"(?:{_CRASH} и {_OPTIONS}|{_OPTIONS} и {_CRASH})")
 
 
+_PAIRED_NEGATION = re.compile(
+    rf"(?:{_NO_CRASH.pattern} и {_NO_OPTIONS.pattern}|{_NO_OPTIONS.pattern} и {_NO_CRASH.pattern})"
+)
+_NI_PAIR = rf"(?:ни {_CRASH},? ни {_OPTIONS}|ни {_OPTIONS},? ни {_CRASH})"
+_DOUBLE_NEGATION = re.compile(rf"(?:{_NI_PAIR} {_ABSENT}|{_ABSENT} {_NI_PAIR})")
+
+
 def third_party_reported(evidence):
     """Одной полицейской записи без описания действий другого лица недостаточно."""
     for part in re.split(r"[.!?;,\n]+", evidence):
@@ -85,6 +92,10 @@ def scope_evidence(event: str, facts: str) -> str | None:
         if "?" in punctuation:
             if not _PAYMENT_QUESTION.fullmatch(text):
                 return None
+            continue
+        # В «ни ДТП, ни расширений не было» запятая связывает два отрицания.
+        if _DOUBLE_NEGATION.fullmatch(text) or _PAIRED_NEGATION.fullmatch(text):
+            no_crash = no_options = True
             continue
         for phrase in text.split(","):
             part = phrase.strip()
