@@ -28,6 +28,13 @@ class CitationModel:
         if not messages[-1].content.startswith("{"):
             return SimpleNamespace(content='{"event_id":"document_question"}')
         data = json.loads(messages[-1].content)
+        if data.get("scope") == "profile":
+            def matches(part):
+                return part["kind"] == "rules" and part["text"] == self.hit.text
+
+            available = any(map(matches, data["evidence"]))
+            decisions = {row["id"]: available and any(map(matches, row["quotes"])) for row in data["draft"]}
+            return SimpleNamespace(content=json.dumps({"decisions": decisions}))
         passage = next(p for p in data["passages"] if p["kind"] == "rules" and p["text"] == self.hit.text)
         citations = [{"index": passage["index"], "quote": passage["text"]}]
         value = "Проверьте это условие."
