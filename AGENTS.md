@@ -1,0 +1,18 @@
+# Обломис — локальный разбор полисов КАСКО
+
+Отвечай по-русски. Начинай с `git status -sb`. Ищи по символам через `rg`, читай только нужные участки и связанные тесты. README.md и аудит открывай по необходимости. При изменении структуры или команд актуализируй эту памятку.
+
+## Где искать
+
+- В `policy_analysis/` запрос идёт из `web.py` в `analysis.py:analyze`. Вопросы по договору — `document_questions.py`, проверка события — `agent/verdict_agent.py`, GigaChat — `agent/gigachat.py`.
+- PDF — `pdf_ingestion.py`, поиск условий — `retrieval.py`, цитаты — `citations.py`, карточка — `profile.py`, подбор правил — `registry.py`, SQLite — `storage.py`.
+- Публичный поиск (`public_rules.py`, `rule_index.py`) только для справки. Выводы по полису обосновывай цитатами со страницами из полиса и применимых правил.
+- В `web/` главная — `index.html`, кабинет и чат — `workspace.html` и `app.js`, карточка — `profile.js`, отчёт — `report.js`.
+
+- Редактор договоров — `web/contracts.html`, `contracts.css`, `contracts.js` и `policy_analysis/contracts.py`. Для PDF нужны системные шрифты macOS или Liberation 2 в Linux.
+
+## Команды из корня (macOS, Python 3.12)
+
+- Запуск — `.venv/bin/python -m policy_analysis.web` → http://127.0.0.1:8765/workspace.html
+- Тесты — `.venv/bin/python -m unittest discover -s tests` и `node --test tests/policy_ui.test.js`.
+- Для ручной проверки есть PDF в `examples/pilot/`. Береги данные в `.data/`, не выводи секреты из `.env`. Исключай из обзора `.venv/`, `.chroma/` и `build/`.

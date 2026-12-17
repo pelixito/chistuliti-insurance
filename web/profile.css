@@ -56,3 +56,26 @@
 }
 .policy-difference { display: block; margin-top: 4px; color: var(--accent-dark); font-size: 12px; }
 .policy-scroll > button, .policy-scroll > p { margin: 10px 16px; }
+
+.policy-overview { margin-block: 18px; }
+.policy-overview h3 { margin: 0 0 12px; }
+.policy-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.policy-summary > div, .policy-risk {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.policy-summary > div { background: var(--surface-tint); }
+.policy-summary dt { color: var(--muted); font-size: 13px; font-weight: 650; }
+.policy-summary dd { margin: 4px 0 0; }
+.policy-coverage { grid-column: 1 / -1; }
+.policy-risk { margin-top: 10px; }
+.policy-risk h4 { margin: 0 0 4px; }
+.policy-risk .citation-source { display: block; min-height: 36px; }
+.policy-other { margin-block: 16px; }
+.policy-other summary { cursor: pointer; }

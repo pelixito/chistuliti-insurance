@@ -12,6 +12,7 @@ from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 from http.cookies import SimpleCookie
 
+from policy_analysis.contracts import contract_request
 from policy_analysis.storage import Storage, WorkspaceConflict
 
 from dotenv import load_dotenv
@@ -26,6 +27,7 @@ WEB_ROOT = RESOURCE_ROOT / "web"
 MAX_REQUEST_BYTES = 8 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
 RULES_INDEX = STATE_ROOT / ".chroma" / "public"
 STATIC_PATHS = frozenset({
+    "/contracts.html", "/contracts.css", "/contracts.js",
     "/profile.css", "/report.css", "/report.js", "/profile.js", "/citation.js",
     "/index.html", "/workspace.html", "/draft.html",
     "/styles.css", "/home.css", "/app.js", "/home.js", "/rules.js", "/theme.js",
@@ -182,7 +184,7 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                 except sqlite3.Error:
                     self.send_json(503, {"message": "Хранилище временно недоступно."})
                 return
-            if self.path not in ("/api/analyze", "/api/search-rules", "/api/page-text"):
+            if self.path not in ("/api/contracts", "/api/analyze", "/api/search-rules", "/api/page-text"):
                 self.send_error(404)
                 return
             searching = self.path == "/api/search-rules"
@@ -203,6 +205,12 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                         raise RequestError(429, "Сервер уже выполняет проверки. Повторите чуть позже.")
                     try:
                         payload = self.read_request()
+                        if self.path == "/api/contracts":
+                            factory = model_factory
+                            if model_factory is web_model:
+                                factory = lambda: web_model(timeout=60)
+                            self.send_json(200, contract_request(payload, factory))
+                            return
                         if self.path == "/api/page-text":
                             page = payload.get("page") if isinstance(payload, dict) else None
                             if type(page) is not int or page < 1:

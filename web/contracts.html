@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+  <title>Редактор договоров · Обломис</title>
+  <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="contracts.css">
+  <script src="contracts.js" defer></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><img src="assets/brand.svg" width="36" alt=""><span>Обломис</span></a>
+    <a class="back" href="workspace.html">Мои полисы</a>
+    <input id="name" aria-label="Название договора" value="Новый договор" maxlength="100">
+    <input id="file" type="file" accept=".docx,.pdf" hidden>
+    <button id="upload"><svg viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Загрузить</button>
+    <details>
+      <summary>Скачать <span>⌄</span></summary>
+      <div><button data-export="docx">Word (.docx)</button><button data-export="pdf">PDF (.pdf)</button></div>
+    </details>
+    <button id="toggle" aria-expanded="true" aria-controls="panel" aria-label="Помощник"><svg viewBox="0 0 24 24"><path d="M10 3c1 6 2 7 8 8-6 1-7 2-8 9-1-7-2-8-8-9 6-1 7-2 8-8ZM19 2v6m-3-3h6M19 15v6m-3-3h6"/></svg></button>
+  </header>
+  <div id="notice" role="status" hidden></div>
+  <main>
+    <section aria-label="Редактор договора">
+      <div class="tools" role="toolbar" aria-label="Оформление">
+        <button id="new" title="Новый договор" aria-label="Новый договор"><svg viewBox="0 0 24 24"><path d="M14 3H5v18h14V8l-5-5v5h5M8 14h8m-4-4v8"/></svg></button>
+        <i></i>
+        <button data-command="undo" title="Отменить">↶</button><button data-command="redo" title="Повторить">↷</button>
+        <i></i>
+        <select id="font" aria-label="Шрифт"><option>Times New Roman</option><option>Arial</option><option>Georgia</option><option>Courier New</option></select>
+        <select id="size" aria-label="Размер в пунктах"></select>
+        <i></i>
+        <button data-command="bold" title="Полужирный"><b>Ж</b></button>
+        <button data-command="italic" title="Курсив"><em>К</em></button>
+        <button data-command="underline" title="Подчёркнутый"><u>Ч</u></button>
+        <input type="color" id="color" title="Цвет текста" aria-label="Цвет текста" value="#172120">
+        <i></i>
+        <button data-command="justifyLeft" title="По левому краю"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h10M4 15h16M4 20h10"/></svg></button>
+        <button data-command="justifyCenter" title="По центру"><svg viewBox="0 0 24 24"><path d="M4 5h16M7 10h10M4 15h16M7 20h10"/></svg></button>
+        <button data-command="justifyRight" title="По правому краю"><svg viewBox="0 0 24 24"><path d="M4 5h16M10 10h10M4 15h16M10 20h10"/></svg></button>
+        <button data-command="justifyFull" title="По ширине"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h16M4 15h16M4 20h16"/></svg></button>
+        <button data-command="removeFormat" title="Очистить оформление">Tₓ</button>
+      </div>
+      <div id="desk">
+        <div id="sheet"><div id="paper" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Текст договора"></div></div>
+      </div>
+      <footer><span id="count"></span><span id="saved"></span>
+        <div class="pages">
+          <button id="mode" aria-pressed="false">По страницам</button>
+          <div id="pager" hidden>
+            <button id="prev" aria-label="Предыдущая страница">‹</button>
+            <span id="page"></span>
+            <button id="next" aria-label="Следующая страница">›</button>
+          </div>
+        </div><label>А4 <select id="zoom" aria-label="Масштаб"><option value="0">По ширине</option><option value=".75">75%</option><option value="1">100%</option><option value="1.25">125%</option></select></label></footer>
+    </section>
+    <aside id="panel">
+      <div class="heading"><img src="assets/brand.svg" width="30" alt=""><h1>Помощник</h1><button id="close" aria-label="Скрыть помощника">×</button></div>
+      <div id="feed">
+        <div id="intro">
+          <h2>Проверим договор?</h2>
+          <p>Напишите текст на листе или загрузите Word (.docx) либо PDF до 25 МБ.</p>
+          <p>Я отмечу <mark>спорные места</mark> и подскажу, что уточнить. Все правки остаются за вами.</p>
+          <h3>На что обращу внимание</h3>
+          <ul><li>Пробелы в условиях</li><li>Противоречия в суммах и сроках</li><li>Риски для каждой стороны</li></ul>
+          <small>При загрузке сохраняется текст, из Word также переносится базовое оформление. Таблицы, изображения и исходная разбивка на страницы не сохраняются.</small>
+        </div>
+        <div id="results" aria-live="polite"></div>
+      </div>
+      <div class="actions">
+        <small id="feedback" role="status" hidden></small>
+        <a id="login" href="workspace.html?auth=login" target="_blank" rel="noopener" hidden>Войдите для работы с файлами и проверки ↗</a>
+        <button id="review" disabled>Проверить договор</button>
+        <small>При проверке текст отправляется в GigaChat. Замечания могут содержать ошибки.</small>
+      </div>
+    </aside>
+  </main>
+</body>
+</html>

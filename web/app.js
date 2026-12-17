@@ -491,6 +491,31 @@ function renderScenarios(bubble, text) {
   }
 }
 
+function renderClarification(pending, disabled) {
+  const panel = byId("clarification");
+  panel.hidden = !pending;
+  panel.replaceChildren();
+  if (!pending) return;
+  const title = create("h2", "Уточняющий вопрос");
+  title.id = "clarification-title";
+  const prompt = create("p", pending.question);
+  prompt.id = "clarification-prompt";
+  prompt.setAttribute("role", "status");
+  const answers = create("div", "", "clarification-answers");
+  const isYesNo = /^\S+ ли\s/iu.test(pending.question) && !/[,;]|\s(?:или|и)\s/iu.test(pending.question);
+  for (const answer of isYesNo ? ["Да", "Нет", "Не знаю"] : ["Не знаю"]) {
+    const button = create("button", answer);
+    button.type = "button";
+    button.disabled = disabled;
+    button.addEventListener("click", () => {
+      question.setCustomValidity("");
+      void sendQuestion(answer);
+    });
+    answers.append(button);
+  }
+  panel.append(title, prompt, answers);
+}
+
 function renderChat() {
   const chat = currentChat;
   const history = chat?.messages ?? [];
@@ -519,7 +544,15 @@ function renderChat() {
       ? greeting()
       : message.text;
     const bubble = create("div", text, "bubble");
-    if (message.report) renderEventReport(bubble, message, chat);
+    if (message.report) renderEventSummary(bubble, message, chat);
+    else if (message.clarification) {
+      const active = message === history.at(-1) && message.clarification === chat.pendingAnalysis?.question;
+      if (!active) {
+        bubble.classList.add("clarification-history");
+        bubble.replaceChildren(create("strong", "Уточняющий вопрос"),
+          ...[message.text, message.clarification].filter(Boolean).map(line => create("p", line)));
+      }
+    }
     else if (message.numberedSources) renderScenarios(bubble, text);
     if (row.classList.contains("is-loading")) {
       bubble.setAttribute("role", "status");
@@ -528,20 +561,8 @@ function renderChat() {
       for (let i = 0; i < 3; i++) dots.append(create("span"));
       bubble.append(dots);
     }
-    if (connectedMode && message.citations?.length) {
-      const list = create("ul", "", "citation-list");
-      for (const [index, { source, quote }] of message.citations.entries()) {
-        const filename = message.numberedSources ? `Источник ${index + 1} · ${source.source_file}` : source.source_file;
-        const label = [filename, "стр. " + source.page];
-        if (source.clause_number) label.push("п. " + source.clause_number);
-        const button = create("button", label.join(", "), "citation-source");
-        button.type = "button";
-        button.addEventListener("click", () => openDocument(chat, source, quote));
-        const item = create("li");
-        item.append(button, create("blockquote", quote));
-        list.append(item);
-      }
-      bubble.append(list);
+    if (!message.report && connectedMode && message.citations?.length) {
+      bubble.append(citationList(chat, message.citations, { numbered: message.numberedSources }));
     }
     row.append(bubble);
     messages.append(row);
@@ -549,6 +570,10 @@ function renderChat() {
   chatScroll.scrollTop = displayed.length ? chatScroll.scrollHeight : 0;
   byId("cancel-analysis").hidden = !busy;
   composer.hidden = !canSend;
+  renderClarification(
+    canSend && !busy ? chat.pendingAnalysis : null,
+    uploading || deleting,
+  );
   suggestions.hidden = general || !canSend || busy || uploading || history.some(message => message.role === "user");
   analysisActions.hidden = !canSend;
   attachRules.hidden = general;
@@ -574,6 +599,8 @@ function renderChat() {
   rulesList.hidden = !rulesList.childElementCount;
   question.placeholder = chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : general ? "Задайте вопрос о страховании…" : "Задайте вопрос о договоре или опишите событие…";
   question.setAttribute("aria-label", question.placeholder);
+  if (byId("clarification").hidden) question.removeAttribute("aria-describedby");
+  else question.setAttribute("aria-describedby", "clarification-prompt");
   window.refreshProfile?.();
   privacyText.textContent = general ? "Вопрос отправляется в GigaChat." : canSend
     ? "Описание события, уточнения и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
@@ -592,7 +619,7 @@ function encodePdf(file) {
 function assistantReply(result, input) {
   if (!result.verdict) {
     if (result.question) {
-      return { role: "assistant", text: [result.message, result.question].filter(Boolean).join("\n"), citations: result.citations };
+      return { role: "assistant", text: result.message ?? "", clarification: result.question, citations: result.citations };
     }
     const heading = result.status === "insufficient_evidence" ? "Недостаточно данных\n" : "";
     return { role: "assistant", text: heading + result.message, citations: result.citations, numberedSources: result.numbered_sources, retryable: result.retryable === true };
@@ -607,7 +634,7 @@ function assistantReply(result, input) {
     report: {
       outcome: verdict.outcome, reason: verdict.reason, limit: verdict.limit_rub,
       deductible: verdict.deductible_rub, kind: verdict.deductible_kind,
-      loss: verdict.loss_rub, incident: input.facts,
+      loss: verdict.loss_rub, incident: input.facts, clarifications: input.clarifications,
     },
   };
 }
@@ -936,27 +963,45 @@ byId("auth-form").addEventListener("submit", async event => {
 });
 
 function openDocument(chat, source = {}, quote = "") {
+  let remote;
   if (source.pdf_url) {
-    const url = new URL(source.pdf_url, location.origin);
-    if (url.origin === "https://raw.githubusercontent.com" && url.pathname.endsWith(".pdf")) {
-      if (Number.isInteger(source.page)) url.hash = "page=" + source.page;
-      window.open(url.href, "_blank", "noopener,noreferrer");
+    try {
+      remote = new URL(source.pdf_url, location.origin);
+    } catch {
+      return;
     }
-    return;
+    if (remote.origin !== "https://raw.githubusercontent.com" || !remote.pathname.endsWith(".pdf")) return;
   }
   const rules = source.document_kind === "rules" ? chat.rulesDocuments?.[source.document_id] : null;
   const file = source.document_kind === "rules" ? rules?.file : chat.file;
-  if (!file || file.type !== "application/pdf") return;
-  const filename = source.source_file ?? rules?.name ?? chat.fileName ?? chat.name;
-  previewUrl = URL.createObjectURL(file);
+  if (!remote && (!file || file.type !== "application/pdf")) return;
+  const filename = source.source_file ?? source.name ?? rules?.name ?? chat.fileName ?? chat.name;
+  const hasPage = Number.isInteger(source.page) && source.page > 0;
+  if (!remote) previewUrl = URL.createObjectURL(file);
+  const target = new URL(remote?.href ?? previewUrl);
+  if (hasPage) target.hash = "page=" + source.page;
   const view = create("iframe");
-  view.src = Number.isInteger(source.page) ? previewUrl + "#page=" + source.page : previewUrl;
+  view.src = target.href;
   view.title = "Предпросмотр PDF";
   view.referrerPolicy = "no-referrer";
-  const download = create("a", "Скачать PDF");
-  download.href = previewUrl;
-  download.download = filename;
+  const actions = create("div", "", "document-actions");
+  const open = create("a", hasPage ? "Открыть страницу в новой вкладке" : "Открыть PDF в новой вкладке");
+  open.href = target.href;
+  open.target = "_blank";
+  open.rel = "noopener noreferrer";
+  actions.append(open);
+  if (!remote) {
+    const download = create("a", "Скачать PDF");
+    download.href = previewUrl;
+    download.download = filename;
+    actions.append(download);
+  }
   byId("document-title").textContent = filename;
+  documentPreview.replaceChildren(actions, view);
+  documentDialog.showModal();
+  documentDialog.scrollTop = 0;
+  if (quote) showCitationText(actions, view, remote ? null : file, filename, source, quote);
+  if (remote || quote) return;
   const remove = create("button", "Удалить PDF из чата", "dialog-submit");
   remove.type = "button";
   remove.disabled = activeRequests.has(chat.id) || rulesUploads.has(chat.id);
@@ -991,9 +1036,7 @@ function openDocument(chat, source = {}, quote = "") {
       (chat.file ? activeButton : chat.category === generalFolder && connectedMode ? question : dropzone).focus();
     }
   });
-  documentPreview.replaceChildren(view, download, remove);
-  documentDialog.showModal();
-  if (quote) showCitationText(view, file, filename, source.page, quote);
+  actions.append(remove);
 }
 
 activeButton.addEventListener("click", () => {
@@ -1014,3 +1057,17 @@ for (const button of document.querySelectorAll(".dialog-close")) {
 showProfile("Гость");
 activate(null);
 workspaceReady = restoreWorkspace();
+
+// Safari can resize only the visual viewport when the on-screen keyboard opens.
+if (window.visualViewport) {
+  const updateChatViewport = () => {
+    const viewport = window.visualViewport;
+    const keyboardOpen = document.activeElement === question && viewport.scale === 1
+      && window.innerHeight - viewport.height > 100;
+    layout.classList.toggle("keyboard-open", keyboardOpen);
+    layout.style.setProperty("--chat-viewport-height", keyboardOpen ? viewport.height + "px" : "");
+  };
+  window.visualViewport.addEventListener("resize", updateChatViewport);
+  question.addEventListener("focus", updateChatViewport);
+  question.addEventListener("blur", updateChatViewport);
+}
