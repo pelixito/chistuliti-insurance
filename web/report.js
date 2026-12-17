@@ -53,7 +53,7 @@ function renderReportAmounts(bubble, report) {
 
 function eventReportText(bubble, filename) {
   const lines = [filename];
-  for (const node of bubble.querySelectorAll("p, h3, dt, legend, label, h4, .citation-list li")) {
+  for (const node of bubble.querySelectorAll("p:not(.report-file), h3, dt, legend, label, h4, .citation-list li")) {
     if (node.matches("dt")) {
       lines.push(node.textContent + " — " + node.nextElementSibling.textContent);
     } else if (node.matches("label")) {
@@ -100,7 +100,7 @@ function addReportCopy(actions, bubble, filename) {
 function printEventReport(bubble, filename) {
   const copy = bubble.cloneNode(true);
   copy.className = "report-print";
-  copy.prepend(create("p", filename));
+  if (!copy.querySelector(".report-file") && filename) copy.prepend(create("p", filename));
   copy.querySelector(".report-actions").remove();
   for (const checkbox of copy.querySelectorAll("input")) {
     checkbox.replaceWith(create("strong", checkbox.checked ? "Готово" : "Осталось"));
@@ -113,14 +113,47 @@ function printEventReport(bubble, filename) {
   }
 }
 
+function eventOutcome(outcome) {
+  return outcome === "payout" ? "Случай может покрываться полисом" : "Возможен отказ";
+}
+
+function renderEventSummary(bubble, message, chat) {
+  const { report } = message;
+  if (!["payout", "denied"].includes(report.outcome)) return;
+  const open = create("button", "Открыть отчёт", "primary");
+  open.type = "button";
+  open.addEventListener("click", () => {
+    const dialog = byId("report-dialog");
+    const content = create("article", "", "event-report");
+    renderEventReport(content, message, chat);
+    byId("report-body").replaceChildren(content);
+    open.focus({ preventScroll: true });
+    dialog.showModal();
+    dialog.scrollTop = 0;
+  });
+  bubble.classList.add("event-summary");
+  bubble.replaceChildren(create("p", "Предварительная оценка", "report-note"),
+    create("h3", eventOutcome(report.outcome)), open);
+}
+
 function renderEventReport(bubble, message, chat) {
   const { report, citations = [] } = message;
   if (!["payout", "denied"].includes(report.outcome)) return;
   bubble.classList.add("event-report");
-  const title = report.outcome === "payout" ? "Случай может покрываться полисом" : "Возможен отказ";
+  const title = eventOutcome(report.outcome);
   bubble.replaceChildren(create("p", "Предварительная оценка", "report-note"), create("h3", title));
-  if (report.incident) bubble.append(create("p", report.incident, "report-incident"));
-  bubble.append(create("p", report.reason));
+  if (chat.fileName) bubble.prepend(create("p", chat.fileName, "report-note report-file"));
+  if (report.incident) {
+    bubble.append(create("h4", "Обстоятельства"), create("p", report.incident, "report-incident"));
+  }
+  for (const { question, answer } of report.clarifications ?? []) {
+    const turn = create("div", "", "report-incident");
+    turn.append(create("p", question), create("p", answer));
+    bubble.append(turn);
+  }
+  bubble.append(create("h4", report.outcome === "denied" ? "Основание возможного отказа" : "Основание вывода"),
+    create("p", report.reason));
+  if (citations.length) bubble.append(citationList(chat, citations, { report: true }));
   renderReportAmounts(bubble, report);
 
   const steps = [
@@ -155,7 +188,9 @@ function renderEventReport(bubble, message, chat) {
   plan.disabled = !chat.file || !connectedMode || !!chat.pendingAnalysis || activeRequests.has(chat.id)
     || rulesUploads.has(chat.id) || deletingChats.has(chat.id);
   plan.addEventListener("click", () => {
-    if (chat !== currentChat || chat.pendingAnalysis) return;
+    if (chat !== currentChat || !chat.file || chat.pendingAnalysis || activeRequests.has(chat.id)
+      || rulesUploads.has(chat.id) || deletingChats.has(chat.id)) return;
+    byId("report-dialog").close();
     const context = report.incident ? " Ситуация — " + report.incident.slice(0, 2500) : "";
     const facts = "Какие пункты договора определяют порядок обращения, сроки и способ уведомления страховщика, "
       + "а также перечень документов? Составь план действий по пунктам с цитатами." + context;
@@ -168,5 +203,4 @@ function renderEventReport(bubble, message, chat) {
   actions.append(plan, print);
   addReportCopy(actions, bubble, chat.fileName);
   bubble.append(actions);
-  if (citations.length) bubble.append(create("h4", "Основания в документах"));
 }

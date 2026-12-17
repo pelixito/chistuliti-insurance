@@ -7,6 +7,9 @@ name = "chistuliti-insurance"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
+    "python-docx>=1.2,<2",
+    "defusedxml>=0.7,<1",
+    "reportlab>=4.4,<5",
     "pydantic>=2,<3",
     "pypdf>=7.2,<8",
     "gigachat>=0.2.4,<0.3",

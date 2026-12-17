@@ -9,7 +9,7 @@
   <link rel="icon" href="assets/brand.svg?v=3" type="image/svg+xml">
   <script src="theme.js"></script>
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="home.css?v=2">
+  <link rel="stylesheet" href="home.css?v=3">
   <script src="home.js?v=2" defer></script>
 </head>
 <body class="home">
@@ -24,7 +24,9 @@
     <div class="page-width header-inner">
       <a class="brand" href="index.html" aria-label="Обломис — на главную"><img class="brand-mark" src="assets/brand.svg?v=3" width="40" height="40" alt="">Обломис</a>
       <nav class="site-nav" aria-label="На главной странице">
+        <a href="#example">Пример разбора</a>
         <a href="#tools">Возможности</a>
+        <a href="contracts.html">Договоры</a>
         <a href="#questions">Вопросы</a>
       </nav>
       <div class="masthead-actions">
@@ -73,9 +75,10 @@
       <div class="intro-copy">
         <p class="policy-types">КАСКО <span>/</span> ОСАГО <span>/</span> ДМС</p>
         <h1 id="intro-title">Страховой полис<br><em>простыми словами</em></h1>
-        <p class="intro-description">Загрузите полис и задайте вопрос по документу. Помощник объяснит условия и покажет, где искать их в PDF.</p>
+        <p class="intro-description">Спросите, что покрывает ваш полис. Помощник найдёт нужный пункт в PDF и покажет цитату со страницей.</p>
         <div class="intro-actions">
-          <a class="home-button lime" href="workspace.html"><svg class="icon" aria-hidden="true"><use href="#folder"/></svg>Открыть мои полисы</a>
+          <a class="home-button lime" href="workspace.html">Открыть мои полисы <span aria-hidden="true">→</span></a>
+          <a class="example-link" href="#example">Посмотреть пример <span aria-hidden="true">↓</span></a>
         </div>
       </div>
     </section>
@@ -83,10 +86,35 @@
 
     <div class="home-content">
       <div class="page-width">
+        <section class="example section-space" id="example" aria-labelledby="example-title">
+          <div>
+            <p class="sample-label">Учебный пример · КАСКО</p>
+            <h2 id="example-title">Машина попала <em>под град</em></h2>
+            <p>Выберите вопрос и посмотрите, как помощник объясняет условия вымышленного полиса.</p>
+          </div>
+          <div class="sample-chat">
+            <details name="sample" open>
+              <summary>Полис покрывает вмятины от града?</summary>
+              <p>Да, в этом примере град входит в перечень стихийных явлений.</p>
+              <blockquote>«Покрываются повреждения кузова в результате стихийных явлений, включая град».<footer>Учебный полис · п. 2.1 · стр. 3</footer></blockquote>
+            </details>
+            <details name="sample">
+              <summary>Сколько времени есть на обращение?</summary>
+              <p>По условиям примера сообщить о повреждении нужно в течение трёх рабочих дней.</p>
+              <blockquote>«Страхователь уведомляет страховщика в течение трёх рабочих дней с момента обнаружения ущерба».<footer>Учебный полис · п. 5.2 · стр. 7</footer></blockquote>
+            </details>
+            <details name="sample">
+              <summary>Какая у меня франшиза?</summary>
+              <p>В этом примере вы оплачиваете первые 10 000 ₽ ущерба. При ремонте на 45 000 ₽ расчётная выплата составит 35 000 ₽.</p>
+              <blockquote>«Безусловная франшиза по каждому страховому случаю составляет 10 000 рублей».<footer>Учебный полис · п. 3.4 · стр. 4</footer></blockquote>
+            </details>
+          </div>
+        </section>
+
         <section class="tools-section section-space" id="tools" aria-labelledby="tools-title">
           <div class="section-heading">
             <h2 id="tools-title">С чего начать</h2>
-            <p>Начните без регистрации.</p>
+            <p>Войдите или создайте аккаунт, чтобы добавить PDF.</p>
           </div>
           <div class="tool-grid">
             <article class="tool-card library-card">
@@ -106,7 +134,7 @@
 
 
         <section class="questions-section section-space" id="questions" aria-labelledby="questions-title">
-          <h2 id="questions-title">Перед началом <br><em>работы</em></h2>
+          <h2 id="questions-title">Частые <em>вопросы</em></h2>
           <div class="questions-list">
             <details open>
               <summary>Как добавить полис и где он сохранится?</summary>
@@ -129,7 +157,7 @@
   <footer class="site-footer">
     <div class="page-width footer-inner">
       <a class="brand" href="index.html"><img class="brand-mark" src="assets/brand.svg?v=3" width="40" height="40" alt="">Обломис</a>
-      <nav aria-label="Инструменты"><a href="workspace.html">Мои полисы</a></nav>
+      <nav aria-label="Инструменты"><a href="workspace.html">Мои полисы</a><a href="contracts.html">Редактор договоров</a></nav>
       <span class="footer-privacy"><svg class="icon" aria-hidden="true"><use href="#lock"/></svg>Библиотека полисов хранится на локальном сервере</span>
     </div>
   </footer>

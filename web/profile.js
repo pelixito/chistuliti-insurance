@@ -108,18 +108,25 @@ async function loadPolicyProfile(chat) {
   }
 }
 
-function policyValue(chat, field) {
+function policyValue(chat, field, { risk = false } = {}) {
   if (!field) return create("span", "Нет данных", "policy-muted");
   const block = create("div", field.value, "policy-value");
   for (const { quote, source } of field.citations ?? []) {
     const details = create("details");
     const label = source.document_kind === "rules" ? "Правила" : "Полис";
     const page = label + " · стр. " + source.page + (source.clause_number ? " · п. " + source.clause_number : "");
-    const open = create("button", "Открыть в PDF", "citation-source");
+    const open = create("button", risk ? "Открыть пункт · " + page : "Открыть в PDF", "citation-source");
     open.type = "button";
-    open.addEventListener("click", () => openDocument(chat, source, quote));
-    details.append(create("summary", page), create("blockquote", quote), open);
-    block.append(details);
+    open.addEventListener("click", () => {
+      open.focus({ preventScroll: true });
+      openDocument(chat, source, quote);
+    });
+    if (risk) {
+      block.append(open);
+    } else {
+      details.append(create("summary", page), create("blockquote", quote), open);
+      block.append(details);
+    }
   }
   return block;
 }
@@ -183,7 +190,9 @@ function policyRisks({ chat, data }) {
   }
   if (!data.risks.length) section.append(create("p", "Для оценки ограничений недостаточно подтверждённых фрагментов."));
   for (const risk of data.risks) {
-    section.append(create("h4", risk.label), policyValue(chat, risk));
+    const card = create("article", "", "policy-risk");
+    card.append(create("h4", risk.label), policyValue(chat, risk, { risk: true }));
+    section.append(card);
   }
   return section;
 }
@@ -238,6 +247,24 @@ function policyReminder(data) {
   return form;
 }
 
+const policySummaryLabels = ["Страховщик", "Срок действия", "Страховая сумма", "Франшиза", "Покрытие"];
+
+function policyOverview({ chat, data }) {
+  const section = create("section", "", "policy-overview");
+  section.append(create("h3", chat.fileName));
+  const terms = create("dl", "", "policy-summary");
+  for (const label of policySummaryLabels) {
+    const field = data.fields.find(item => item.label === label);
+    const item = create("div", "", label === "Покрытие" ? "policy-coverage" : "");
+    const value = create("dd");
+    value.append(policyValue(chat, field));
+    item.append(create("dt", label), value);
+    terms.append(item);
+  }
+  section.append(terms);
+  return section;
+}
+
 async function displayPolicy(chat, other = null) {
   const dialog = byId("policy-profile");
   const body = byId("profile-body");
@@ -271,7 +298,8 @@ async function displayPolicy(chat, other = null) {
     const items = [{ chat, data: await loadPolicyProfile(chat) }];
     if (other && dialog.open && loading.isConnected) items.push({ chat: other, data: await loadPolicyProfile(other) });
     if (!dialog.open || !loading.isConnected) return;
-    body.replaceChildren(toolbar, policyTable(items));
+    body.replaceChildren(toolbar);
+    if (!other) body.append(policyOverview(items[0]));
     if (!other) {
       const refresh = create("button", "Обновить карточку", "citation-source");
       refresh.type = "button";
@@ -287,8 +315,19 @@ async function displayPolicy(chat, other = null) {
       if (other) section.prepend(create("strong", item.chat.fileName));
       risks.append(section);
     }
-    body.append(risks);
-    if (!other) body.append(policyReminder(items[0].data));
+    if (other) body.append(policyTable(items), risks);
+    else {
+      body.append(risks);
+      const item = items[0];
+      const fields = item.data.fields.filter(field => !policySummaryLabels.includes(field.label));
+      if (fields.length) {
+        const details = create("details", "", "policy-other");
+        details.append(create("summary", "Другие условия договора"),
+          policyTable([{ chat, data: { fields } }]));
+        body.append(details);
+      }
+      body.append(policyReminder(item.data));
+    }
   } catch (error) {
     if (!dialog.open || !loading.isConnected) return;
     const retry = create("button", "Повторить", "primary");

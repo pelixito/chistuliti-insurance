@@ -12,18 +12,44 @@ function citationContext(pageText, quote, radius = 160) {
   return { before, match: page.slice(index, end), after };
 }
 
-async function showCitationText(view, file, filename, page, quote) {
+function citationLabel(source) {
+  return [
+    source.source_file ?? (source.document_kind === "rules" ? "Правила" : "Полис"),
+    Number.isInteger(source.page) ? "стр. " + source.page : "",
+    source.clause_number ? "п. " + source.clause_number : "",
+  ].filter(Boolean).join(" · ");
+}
+
+function citationList(chat, citations, { numbered = false, report = false } = {}) {
+  const list = create("ul", "", "citation-list");
+  for (const [index, { source, quote }] of citations.entries()) {
+    const label = (numbered ? "Источник " + (index + 1) + " · " : "") + citationLabel(source);
+    const button = create("button", report ? "Открыть пункт · " + label : label, "citation-source");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      button.focus({ preventScroll: true });
+      openDocument(chat, source, quote);
+    });
+    const item = create("li");
+    item.append(button, create("blockquote", quote));
+    list.append(item);
+  }
+  return list;
+}
+
+async function showCitationText(actions, view, file, filename, source, quote) {
+  const { page, clause_number: clause } = source;
   if (!Number.isInteger(page) || page < 1 || typeof quote !== "string") return;
-  const context = create("section");
-  context.style.cssText = "background:var(--surface-tint);padding:12px 16px;margin-bottom:10px;border-radius:10px";
-  const heading = create("strong", "Цитата · стр. " + page);
+  const context = create("section", "", "document-citation");
+  const heading = create("strong", "Цитата · стр. " + page + (clause ? " · п. " + clause : ""));
   const excerpt = create("div", quote);
-  excerpt.style.cssText = "margin-top:5px;max-height:18dvh;overflow:auto;line-height:1.5;overflow-wrap:anywhere";
+  excerpt.className = "document-excerpt";
   excerpt.tabIndex = 0;
   excerpt.setAttribute("aria-live", "polite");
   context.append(heading, excerpt);
-  view.before(context);
-  view.style.height = "min(46dvh, 510px)";
+  actions.before(context);
+  if (!file || !view) return;
+  view.classList.add("document-with-citation");
   try {
     const pdf = await encodePdf(file);
     if (!context.isConnected) return;
@@ -53,7 +79,6 @@ async function showCitationText(view, file, filename, page, quote) {
     }
     const highlight = create("mark", found.match);
     highlight.style.cssText = "background:#ffe797;color:#2b271c;border-radius:3px";
-    heading.textContent = "Фрагмент страницы " + page;
     excerpt.replaceChildren(found.before, highlight, found.after);
     excerpt.scrollTop = highlight.getBoundingClientRect().top - excerpt.getBoundingClientRect().top - 24;
   } catch {
