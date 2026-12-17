@@ -67,11 +67,14 @@ class ScopeVerdict(unittest.TestCase):
                 self.assertNotIn("facts", calls[0])
                 self.assertNotIn(reply["verdict"]["citations"][-1]["quote"],
                                  [x["text"] for x in calls[0]["evidence"]])
-                if event == "vandalism":
+                if event in ("vandalism", "hail"):
                     self.assertEqual(calls[1]["scope"], "incident_cause")
                     self.assertNotIn("selected_event", calls[1])
                     self.assertEqual({r["kind"] for r in calls[1]["evidence"]}, {"rules"})
-                    self.assertEqual({r["clause_number"] for r in calls[1]["evidence"]}, {"6.1.1", "6.1.2"})
+                    cause = "6.1.2" if event == "vandalism" else "6.1.3"
+                    self.assertEqual({r["clause_number"] for r in calls[1]["evidence"]}, {"6.1.1", cause})
+                    self.assertTrue(any("умолчанию" in x["text"] or "считается заключённым" in x["text"]
+                                        for x in calls[0]["evidence"]))
                 else:
                     self.assertEqual(calls[1]["scope"], "incident_scope")
                     self.assertEqual(calls[1]["selected_event"]["clause_number"], "6.1.1")
@@ -139,9 +142,9 @@ class ScopeVerdict(unittest.TestCase):
                 reply, calls, *_ = self.examine(change=change if first else {**accepted, **change})
                 self.assertIsNone(reply["verdict"])
                 self.assertEqual(sum(c.get("scope") == "selected_risk" for c in calls), 1)
-                self.assertEqual(sum(c.get("scope") == "incident_scope" for c in calls), int(not first))
+                self.assertEqual(sum(c.get("scope") == "incident_cause" for c in calls), int(not first))
         for response in ("{", {"approved": True}, {"outside": True}):
             reply, calls, *_ = self.examine(change=response)
             self.assertIsNone(reply["verdict"])
             self.assertEqual(reply["status"], "answered")
-            self.assertEqual([x.get("scope") for x in calls], ["selected_risk", "incident_scope", "profile"])
+            self.assertEqual([x.get("scope") for x in calls], ["selected_risk", "incident_cause", "profile"])
