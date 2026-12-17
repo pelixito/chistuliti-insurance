@@ -1,6 +1,7 @@
 """Проверка договоров и обмен абзацами с редактором."""
 import base64
 import json
+import os
 import re
 from itertools import groupby
 from io import BytesIO
@@ -210,19 +211,42 @@ def word(blocks, stream):
     doc.save(stream)
 
 
-def pdf_font(run):
-    style = int(run.bold) + 2 * int(run.italic)
-    key = f"Contract{FONTS.index(run.font)}_{style}"
+def _font_path(family=None, style=0):
+    if os.name == "nt":
+        root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Fonts"
+        if family is None:
+            return root / "segoeui.ttf"
+        stem = ("times", "arial", "georgia", "cour")[FONTS.index(family)]
+        suffixes = ("", "b", "i", "z") if stem == "georgia" else ("", "bd", "i", "bi")
+        return root / f"{stem}{suffixes[style]}.ttf"
+
+    mac = Path("/System/Library/Fonts/Supplemental")
+    linux = Path("/usr/share/fonts/truetype")
+    if family is None:
+        path = mac / "STIXTwoText.ttf"
+        return path if path.is_file() else linux / "dejavu/DejaVuSans.ttf"
+    suffix = ("", " Bold", " Italic", " Bold Italic")[style]
+    path = mac / f"{family}{suffix}.ttf"
+    if path.is_file():
+        return path
+    kind = ("Serif", "Sans", "Serif", "Mono")[FONTS.index(family)]
+    variant = ("Regular", "Bold", "Italic", "BoldItalic")[style]
+    return linux / "liberation2" / f"Liberation{kind}-{variant}.ttf"
+
+
+def _registered_font(key, family=None, style=0):
     with FONT_LOCK:
         if key not in pdfmetrics.getRegisteredFontNames():
-            suffix = ("", " Bold", " Italic", " Bold Italic")[style]
-            path = Path("/System/Library/Fonts/Supplemental") / f"{run.font}{suffix}.ttf"
-            if not path.exists():
-                family = ("Serif", "Sans", "Serif", "Mono")[FONTS.index(run.font)]
-                variant = ("Regular", "Bold", "Italic", "BoldItalic")[style]
-                path = Path("/usr/share/fonts/truetype/liberation2") / f"Liberation{family}-{variant}.ttf"
+            path = _font_path(family, style)
+            if not path.is_file():
+                raise RequestError(400, "На сервере нет шрифта для PDF. Скачайте Word.")
             pdfmetrics.registerFont(TTFont(key, str(path)))
     return key
+
+
+def pdf_font(run):
+    style = int(run.bold) + 2 * int(run.italic)
+    return _registered_font(f"Contract{FONTS.index(run.font)}_{style}", run.font, style)
 
 
 def pdf_text(run):
@@ -234,13 +258,7 @@ def pdf_text(run):
         value = "".join(chars)
         font = primary
         if missing:
-            font = "ContractFallback"
-            with FONT_LOCK:
-                if font not in pdfmetrics.getRegisteredFontNames():
-                    path = Path("/System/Library/Fonts/Supplemental/STIXTwoText.ttf")
-                    if not path.exists():
-                        path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
-                    pdfmetrics.registerFont(TTFont(font, str(path)))
+            font = _registered_font("ContractFallback")
             if any(ord(c) not in pdfmetrics.getFont(font).face.charWidths for c in value):
                 raise RequestError(400, "В PDF есть неподдерживаемые символы. Скачайте Word.")
         text = escape(value).replace("\n", "<br/>").replace("\t", "&#160;" * 4)

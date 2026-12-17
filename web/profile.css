@@ -79,3 +79,7 @@
 .policy-risk .citation-source { display: block; min-height: 36px; }
 .policy-other { margin-block: 16px; }
 .policy-other summary { cursor: pointer; }
+.policy-exclusions { margin-top: 14px; }
+.policy-exclusions summary { cursor: pointer; color: var(--accent-dark); font-weight: 650; }
+.policy-exclusions .policy-value { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; overflow-wrap: anywhere; }
+.policy-exclusions .citation-source { display: block; min-height: 36px; }

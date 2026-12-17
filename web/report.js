@@ -136,6 +136,21 @@ function renderEventSummary(bubble, message, chat) {
     create("h3", eventOutcome(report.outcome)), open);
 }
 
+function reportPlanFacts(report) {
+  const prompt = "Какие пункты договора определяют порядок обращения, сроки и способ уведомления страховщика, "
+    + "а также перечень документов? Составь план действий по пунктам с цитатами.";
+  const context = [report.incident, ...(report.clarifications ?? []).map(
+    ({ question, answer }) => question + " — " + answer,
+  )].filter(Boolean).join("\n");
+  if (!context) return prompt;
+  const prefix = prompt + "\nСитуация — ";
+  const budget = 4000 - Array.from(prefix).length;
+  const chars = Array.from(context);
+  if (chars.length <= budget) return prefix + context;
+  const head = Math.floor(budget / 2);
+  return prefix + chars.slice(0, head).join("") + "…" + chars.slice(head + 1 - budget).join("");
+}
+
 function renderEventReport(bubble, message, chat) {
   const { report, citations = [] } = message;
   if (!["payout", "denied"].includes(report.outcome)) return;
@@ -191,9 +206,7 @@ function renderEventReport(bubble, message, chat) {
     if (chat !== currentChat || !chat.file || chat.pendingAnalysis || activeRequests.has(chat.id)
       || rulesUploads.has(chat.id) || deletingChats.has(chat.id)) return;
     byId("report-dialog").close();
-    const context = report.incident ? " Ситуация — " + report.incident.slice(0, 2500) : "";
-    const facts = "Какие пункты договора определяют порядок обращения, сроки и способ уведомления страховщика, "
-      + "а также перечень документов? Составь план действий по пунктам с цитатами." + context;
+    const facts = reportPlanFacts(report);
     chat.messages.push({ role: "user", text: facts });
     void requestAnalysis(chat, { facts });
   });

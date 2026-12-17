@@ -188,11 +188,25 @@ function policyRisks({ chat, data }) {
     link.addEventListener("click", () => openDocument(chat, data.public_rules));
     section.append(link);
   }
-  if (!data.risks.length) section.append(create("p", "Для оценки ограничений недостаточно подтверждённых фрагментов."));
+  const exclusions = (data.exclusions ?? []).filter(row => row.text && row.citations?.length);
+  if (!data.risks.length && !exclusions.length) {
+    section.append(create("p", "Для оценки ограничений недостаточно подтверждённых фрагментов."));
+  }
   for (const risk of data.risks) {
     const card = create("article", "", "policy-risk");
     card.append(create("h4", risk.label), policyValue(chat, risk, { risk: true }));
     section.append(card);
+  }
+  for (const [kind, title] of [["policy", "Основной документ"], ["rules", "Правила страхования"]]) {
+    const rows = exclusions.filter(row => row.citations[0].source.document_kind === kind);
+    if (!rows.length) continue;
+    const group = create("details", "", "policy-exclusions");
+    group.append(create("summary", title + " · исключения (" + rows.length + ")"),
+      create("p", "Применимость каждого пункта зависит от выбранного покрытия и обстоятельств события.", "policy-muted"));
+    for (const row of rows) {
+      group.append(policyValue(chat, { value: row.text, citations: row.citations }, { risk: true }));
+    }
+    section.append(group);
   }
   return section;
 }
