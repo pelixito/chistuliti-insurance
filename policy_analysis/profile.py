@@ -417,6 +417,17 @@ def _profile_fragments(document, kind, retrieved, labels, product, *, audit=Fals
     return selected
 
 
+def _notice_supported(value, citations):
+    text = " ".join(" ".join(c["quote"].split()) for c in citations)
+    if not re.search(r"\b(?:уведом|извест|извещ|сообщ|заяви|заявлен|оповест|проинформ)", text, re.I):
+        return False
+    absent = r"\b(?:нет (?:\w+ ){0,2}срока|срок\w* (?:\w+ ){0,2}(?:отсутств|не (?:определ|установ|указ|задан)))"
+    if re.search(absent, value, re.I):
+        return bool(re.search(absent, text, re.I))
+    return bool(re.search(r"\b(?:незамедлительно|немедленно|сразу|без промедления|не позднее|"
+                          r"в течение|час\w*|сут\w*|дн\w*|день|минут\w*|недел\w*|месяц\w*)\b", text, re.I))
+
+
 def _rows(items, labels, sources, fragments, *, personal=False):
     rows = []
     seen = set()
@@ -436,6 +447,8 @@ def _rows(items, labels, sources, fragments, *, personal=False):
         if not citations or (personal and any(
             citation["source"]["document_kind"] != "policy" for citation in citations
         )):
+            continue
+        if label == "Срок уведомления" and not _notice_supported(value, citations):
             continue
         if not _supported_value(value, [c["quote"] for c in citations]):
             continue

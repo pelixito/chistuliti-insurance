@@ -55,6 +55,17 @@ class Followup(unittest.TestCase):
         self.assertEqual(len(extract_exclusions(policy, rules)), 1)
         self.assertEqual(len(extract_exclusions(policy_with_pages(SELECTION), rules)), 2)
 
+    def test_notice_deadline_must_be_grounded(self):
+        for quote, value, expected in (
+                ("Событие должно произойти в пределах территории в период действия полиса.",
+                 "Нет чёткого срока уведомления.", False),
+                ("Уведомить страховщика в течение суток.", "Срок уведомления не установлен.", False),
+                ("Сообщить страховщику о событии незамедлительно.", "Незамедлительно.", True)):
+            policy = policy_with_pages("1. Полис КАСКО. " + quote)
+            risk = {"label": "Срок уведомления", "value": value, "citations": [{"index": 0, "quote": quote}]}
+            card = profile(policy, None, Reviewer({"risks": [risk]}, {"approved": True}))
+            self.assertEqual(bool(card["risks"]), expected, quote)
+
     def test_primary_gap_is_explicit_and_reviewed(self):
         for approved in (True, False):
             p = policy_with_pages("1. Полис КАСКО.", "2. Риск «Пожар» не включён в полис.")
