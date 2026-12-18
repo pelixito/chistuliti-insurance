@@ -21,6 +21,12 @@ _SENTENCE_BREAK = re.compile(r"(?<=[.!?…])\s+(?=[А-ЯЁA-Z«])")
 _WHITESPACE = re.compile(r"\s+")
 _TABLE_GAP = re.compile(r"(?<=\S) {5,}(?=\S)")
 _DATE_NUMBER = re.compile(r"\d{1,2}\.\d{1,2}\.\d{4}")
+_DEFAULT_RANGE = re.compile(
+    r'^[^\S\r\n]*если договором страхования (?:прямо )?не предусмотрено иное,\s+'
+    r'договор страхования\s+по риску\s+[«"][^»"]{1,80}[»"]\s+считается заключ[её]нным\s+'
+    r'в отношении событий,\s+предусмотренных п\.\s*п\.\s*\d+(?:\.\d+)+\s*[-–—]\s*\d+(?:\.\d+)+',
+    re.I | re.M,
+)
 
 
 def table_ranges(text: str) -> list[tuple[int, int]]:
@@ -96,11 +102,20 @@ def extract_clause_fragments(
             line.start(): None for line in _LINE.finditer(page.text)
             if not in_table(line.start()) and _is_heading(line[0], line.start() in paragraph_starts)
         }
+        numbered_bodies = set()
         for label in _CLAUSE_HEADING.finditer(page.text):
             number = label["labelled"] or label["hierarchical"] or label["single"]
             if _DATE_NUMBER.fullmatch(number) or (in_table(label.start()) and label["single"]):
                 continue
             starts[label.start()] = number
+            numbered_bodies.add(label.end())
+
+        # Общая оговорка о диапазоне рисков может идти сразу после последнего
+        # подпункта. Сохраняем номер, если он вынесен на отдельную строку.
+        for match in _DEFAULT_RANGE.finditer(page.text):
+            body_start = match.start() + len(match[0]) - len(match[0].lstrip())
+            if body_start not in numbered_bodies and not in_table(match.start()):
+                starts[match.start()] = None
 
         boundaries = sorted({0, len(page.text), *starts})
         for start, end in pairwise(boundaries):

@@ -576,7 +576,7 @@ def _check_exclusions(gaps, risks, sources, fragments):
                    "citations": row["citations"] + [c for c in exception if c not in row["citations"]]}
 
 
-def profile(policy, rules, model):
+def profile(policy, rules, model, *, audit_enabled=True):
     """Извлечь карточку и риски за один запрос с отдельной проверкой вывода."""
     if card := non_personal_card(policy):
         return card
@@ -585,7 +585,8 @@ def profile(policy, rules, model):
     fragments = {}
     sources = {}
     product, product_notice = product_scope(policy)
-    audit = rules is not None and product in ("kasko", "osago", "dms")
+    paired_documents = rules is not None and product in ("kasko", "osago", "dms")
+    audit = paired_documents and audit_enabled
     field_labels = _MEDICAL_FIELDS if product == "dms" else _FIELDS
     risk_labels = _MEDICAL_RISKS if product == "dms" else _RISKS
     retrieved = {}
@@ -595,7 +596,7 @@ def profile(policy, rules, model):
             if (type(index) is int and 0 <= index < len(rules.clause_fragments)
                     and rules.clause_fragments[index] is fragment):
                 retrieved[index] = fragment
-    priority = _referenced_fragments(policy, rules) if audit else {}
+    priority = _referenced_fragments(policy, rules) if paired_documents else {}
     records = medical_records(policy) if product == "dms" else {}
     explicit_fields = []
     review_indices = set()
@@ -605,7 +606,7 @@ def profile(policy, rules, model):
         matches = retrieved if kind == "rules" else {}
         labels = field_labels if kind == "policy" else risk_labels
         paired = priority.get(kind, {})
-        selected = _profile_fragments(document, kind, matches, labels, product, audit=audit,
+        selected = _profile_fragments(document, kind, matches, labels, product, audit=paired_documents,
                                       priority=paired, records=records if kind == "policy" else ())
         for original_index, fragment in sorted(selected.items()):
             index = len(fragments)
@@ -655,7 +656,7 @@ def profile(policy, rules, model):
         for gap in explicit_policy_gaps(policy):
             if not any(gap["citations"][0]["quote"] in c["quote"] for row in gaps for c in row["citations"]):
                 gaps.append(gap)
-    if audit or gaps:
+    if paired_documents or gaps:
         risks = list(_check_exclusions(gaps, extra + risks, sources, fragments))
     else:
         risks = extra + risks

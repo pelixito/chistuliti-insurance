@@ -271,7 +271,7 @@ def read_linked_rules(policy, payload):
     return rules if matches_rule_edition(rules, edition, policy) else None
 
 
-def analyze(payload, model_factory, *, policy_only=False):
+def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
     """Режим сравнения задаёт локальный прогон. Не читаем его из запроса сайта."""
     def resolve_rules(policy):
         return None if policy_only else read_linked_rules(policy, payload)
@@ -291,7 +291,7 @@ def analyze(payload, model_factory, *, policy_only=False):
         model = WebModel(model_factory(), timeout=35, budget=75)
         model.stage = "карточка полиса"
         try:
-            card = profile(policy, rules, model)
+            card = profile(policy, rules, model, audit_enabled=audit_enabled)
             card["exclusions"] = extract_exclusions(policy, rules)
             if policy_only:
                 return card
@@ -498,7 +498,8 @@ def analyze(payload, model_factory, *, policy_only=False):
         clauses.extend(rule_clauses)
     if product == "kasko" and event_id in ("accident", "parking"):
         apply_kasko_conditions(policy, clauses, event_id, facts)
-    compare_scope = (product == "kasko" and rules is not None and event_id in ("hail", "theft", "vandalism")
+    compare_scope = (audit_enabled and product == "kasko" and rules is not None
+                     and event_id in ("hail", "theft", "vandalism")
                      and (incident_reported(event_id, facts) or (event_id == "vandalism" and intentional_damage(facts))))
     if not clauses and not compare_scope:
         return _no_clauses(event_id)
