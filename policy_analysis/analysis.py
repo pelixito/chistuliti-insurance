@@ -2,17 +2,21 @@
 
 import base64
 import logging
+from dataclasses import dataclass
 from pathlib import PureWindowsPath
 from time import monotonic, sleep
+from typing import TypedDict
 
 import httpx
 from gigachat.exceptions import RateLimitError, ResponseError
-from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
+from langgraph.graph import END, START, StateGraph
+from langsmith import tracing_context
 from pydantic import ValidationError
 
 from policy_analysis.agent.claim_basis import cite_selected_basis, same_definition, selected_basis
 from policy_analysis.agent.context import definition, incident_reported
 from policy_analysis.agent.exclusions import extract_exclusions
+from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 from policy_analysis.agent.product_verdict import product_case
 from policy_analysis.agent.gap_candidates import intentional_damage, reviewed_event_scope
 from policy_analysis.agent.kasko_conditions import apply_kasko_conditions
@@ -23,6 +27,7 @@ from policy_analysis.agent.rule_pack import known_rules_copy, lookup_link
 from policy_analysis.agent.verdict_agent import TRUSTED_QUESTIONS, clarification_question, run_agent
 from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
+from policy_analysis.models import Policy
 from policy_analysis.document_questions import answer_document_question
 from policy_analysis.agent.review import verify_model_answer
 from policy_analysis.agent.response_json import response_object
@@ -495,45 +500,132 @@ def analyze(payload, model_factory, *, policy_only=False):
         apply_kasko_conditions(policy, clauses, event_id, facts)
     compare_scope = (product == "kasko" and rules is not None and event_id in ("hail", "theft", "vandalism")
                      and (incident_reported(event_id, facts) or (event_id == "vandalism" and intentional_damage(facts))))
-    if not clauses:
-        result = {"status": "insufficient_evidence", "verdict": None, "event_id": event_id,
-                  "message": "В этом PDF не найдены условия для описанного события."}
-        if not compare_scope:
-            return result
+    if not clauses and not compare_scope:
+        return _no_clauses(event_id)
     if model is None:
         model = WebModel(model_factory())
     model.stage = "вердикт или проверка фактов"
-    case_facts = read_case_facts(payload["facts"], payload.get("clarifications", []))
-    scope_result = None
-    if compare_scope and not any(c["kind"] == "coverage" for c in clauses):
-        model.stage = "проверка выбранного покрытия"
-        try:
-            scope_result = reviewed_scope_verdict(policy, rules, event_id, facts, model, case_facts)
-        except Exception as error:
-            LOG.warning("Проверка выбранного покрытия не завершена: %s", type(error).__name__)
-            scope_result = {"status": "insufficient_evidence", "verdict": None,
-                            "message": "Не удалось проверить границы покрытия. Повторите проверку позже."}
-        model.stage = "вердикт или проверка фактов"
-    if scope_result is not None:
-        if scope_result["status"] in ("decided", "answered") or scope_result.get("question"):
-            return with_rule_links({**scope_result, "event_id": event_id}, rules)
-        result = scope_result
-    elif clauses:
-        result = run_agent(event_id, facts, clauses, model, ask_questions=True, case_facts=case_facts)
-    if (compare_scope and result["status"] == "insufficient_evidence"
-            and (not result.get("question") or (event_id != "hail" and not any(
-                c["kind"] == "coverage" and c["source"].get("document_kind") == "policy" for c in clauses)))
-            and monotonic() + model.timeout <= model.deadline):
-        model.stage = "проверка границ выбранного риска"
-        try:
-            result = reviewed_event_scope(policy, rules, model, event_id) or result
-        except Exception as error:
-            LOG.warning("Дополнительная проверка не завершена: %s", type(error).__name__)
+    claim = Claim(event_id=event_id, facts=facts, clauses=clauses, policy=policy, rules=rules,
+                  model=model, compare_scope=compare_scope, basis=basis,
+                  case_facts=read_case_facts(payload["facts"], payload.get("clarifications", [])))
+    # Состояние содержит данные полиса. Не отправляем его во внешнюю трассировку.
+    with tracing_context(enabled=False):
+        answer = CLAIM_GRAPH.invoke({"claim": claim, "result": None})["result"]
+    return with_rule_links({**answer, "event_id": event_id}, rules)
+
+
+def _no_clauses(event_id):
+    return {"status": "insufficient_evidence", "verdict": None, "event_id": event_id,
+            "message": "В этом PDF не найдены условия для описанного события."}
+
+
+@dataclass(frozen=True)
+class Claim:
+    event_id: str
+    facts: str
+    clauses: list[dict]
+    policy: Policy
+    rules: Policy | None
+    model: WebModel
+    compare_scope: bool
+    case_facts: dict
+    basis: dict | None
+
+
+class ClaimState(TypedDict):
+    claim: Claim
+    result: dict | None
+
+
+def _first_step(state: ClaimState):
+    claim = state["claim"]
+    if claim.compare_scope and not any(c["kind"] == "coverage" for c in claim.clauses):
+        return "selection"
+    return "assess"
+
+
+def _selection(state: ClaimState):
+    LOG.info("LangGraph: selection")
+    claim = state["claim"]
+    claim.model.stage = "проверка выбранного покрытия"
+    try:
+        result = reviewed_scope_verdict(claim.policy, claim.rules, claim.event_id, claim.facts,
+                                        claim.model, claim.case_facts)
+    except Exception as error:
+        LOG.warning("Проверка выбранного покрытия не завершена: %s", type(error).__name__)
+        result = {"status": "insufficient_evidence", "verdict": None,
+                  "message": "Не удалось проверить границы покрытия. Повторите проверку позже."}
+    finally:
+        claim.model.stage = "вердикт или проверка фактов"
+    if result is None and not claim.clauses:
+        result = _no_clauses(claim.event_id)
+    return {"result": result}
+
+
+def _after_selection(state: ClaimState):
+    result = state["result"]
+    if result is None:
+        return "assess"
+    # Готовый ответ этой ветки уже содержит проверенные цитаты из обоих документов.
+    if result["status"] in ("decided", "answered") or result.get("question"):
+        return END
+    return _after_assessment(state)
+
+
+def _assess(state: ClaimState):
+    LOG.info("LangGraph: assess")
+    claim = state["claim"]
+    return {"result": run_agent(claim.event_id, claim.facts, claim.clauses, claim.model,
+                                ask_questions=True, case_facts=claim.case_facts)}
+
+
+def _after_assessment(state: ClaimState):
+    claim, result = state["claim"], state["result"]
+    if not claim.compare_scope or result["status"] != "insufficient_evidence":
+        return "cite"
+    if result.get("question") and (claim.event_id == "hail" or any(
+            c["kind"] == "coverage" and c["source"].get("document_kind") == "policy" for c in claim.clauses)):
+        return "cite"
+    return "review" if monotonic() + claim.model.timeout <= claim.model.deadline else "cite"
+
+
+def _review_scope(state: ClaimState):
+    LOG.info("LangGraph: review")
+    claim = state["claim"]
+    claim.model.stage = "проверка границ выбранного риска"
+    try:
+        review = reviewed_event_scope(claim.policy, claim.rules, claim.model, claim.event_id)
+    except Exception as error:
+        LOG.warning("Дополнительная проверка не завершена: %s", type(error).__name__)
+        review = None
+    return {"result": review or state["result"]}
+
+
+def _cite(state: ClaimState):
+    LOG.info("LangGraph: cite")
+    claim, result = state["claim"], state["result"]
     if result["status"] == "error":
         LOG.warning("Анализ завершился ошибкой: %s", result["message"])
-        if model.retryable:
-            result.update(retryable=True, message=TEMPORARY_ERROR_MESSAGE)
-    answer = attach_citations({"clauses": clauses, "case_facts": case_facts}, result)
-    if basis:
-        cite_selected_basis(answer, basis)
-    return with_rule_links({**answer, "event_id": event_id}, rules)
+        if claim.model.retryable:
+            result = {**result, "retryable": True, "message": TEMPORARY_ERROR_MESSAGE}
+    answer = attach_citations({"clauses": claim.clauses, "case_facts": claim.case_facts}, result)
+    if claim.basis:
+        cite_selected_basis(answer, claim.basis)
+    return {"result": answer}
+
+
+def _build_claim_graph():
+    graph = StateGraph(ClaimState)
+    graph.add_node("selection", _selection)
+    graph.add_node("assess", _assess)
+    graph.add_node("review", _review_scope)
+    graph.add_node("cite", _cite)
+    graph.add_conditional_edges(START, _first_step, ["selection", "assess"])
+    graph.add_conditional_edges("selection", _after_selection, [END, "assess", "review", "cite"])
+    graph.add_conditional_edges("assess", _after_assessment, ["review", "cite"])
+    graph.add_edge("review", "cite")
+    graph.add_edge("cite", END)
+    return graph.compile()
+
+
+CLAIM_GRAPH = _build_claim_graph()

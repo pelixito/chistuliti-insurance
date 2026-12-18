@@ -43,6 +43,7 @@ python -m policy_analysis.web
 
 - [web/](web/) — страницы, стили, JavaScript и изображения.
 - [policy_analysis/](policy_analysis/) — веб-сервер, парсер PDF, подбор условий и агент.
+- [Маршрут проверки события в LangGraph](docs/agent-claim-graph.md) — схема переходов, границы ответственности и проверка на одинаковых входах. После обновления ветки установите зависимости из `requirements.txt` или выполните `uv sync --locked`.
 
 ## Поиск по публичным правилам
 
