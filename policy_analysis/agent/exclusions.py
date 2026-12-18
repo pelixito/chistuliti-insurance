@@ -1,0 +1,183 @@
+"""Локальное извлечение явных исключений с дословными основаниями."""
+
+from dataclasses import replace
+from hashlib import sha256
+import re
+
+from policy_analysis.retrieval import _quote
+from .claim_basis import _REFERENCE, _SELECTION, _body
+from .kasko_selection import closed_selection
+from .card_sources import _PERSONAL_DATA, _PRIVATE
+
+
+_NEGATIVE = re.compile(
+    r"\b(?:не (?:явля(?:ется|ются)|призна[её]тся|признаются) страхов\w+ (?:рисками и страхов\w+ )?случа\w+"
+    r"|не относ(?:ится|ятся) к страховому риску|не подлеж(?:ит|ат) возмещению"
+    r"|не (?:возмеща|покрыва|оплачива|оказыва)(?:ется|ются)"
+    r"|программа дмс не включает (?:следующие )?(?:медицинские )?услуги"
+    r"|страховщик (?:отказывает в страховой выплате|освобождается от обязанности организовывать))\b", re.I,
+)
+_POINTER = re.compile(
+    r"\b(?:перечислен|предусмотрен|указан|определен|содержатс)\w* (?:в )?(?:пп?\.|пунк\w* |раздел\w* )"
+    r"|\b(?:см\.|согласно п\.)\s*\d|^указанные события\b", re.I,
+)
+_NUMBER = re.compile(r"^\d+(?:\.\d+)*[.)]?\s+")
+_BULLET = re.compile(r"(?<!\S)(?:[\uf02d•●]|[-–—](?=\s)|[а-яa-z]\))\s+")
+_MARKER = re.compile(r"(?<=[:;.])\s+(" + _BULLET.pattern + ")")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?!(?:Кроме|Однако|За исключением|Данное исключение)\b)(?=[А-ЯЁ])")
+_FOOTNOTE = re.compile(r"(?m)^\s*\d+\s+(?=[А-ЯЁ])")
+_ABBR = re.compile(r"\b(?:в т\.\s*ч\.|и т\.\s*п\.|в п\.\s*п\.)")
+
+
+def _text(raw):
+    return " ".join(re.sub(r"(?<=[а-яё])-\s*\n\s*(?=[а-яё])", "", raw, flags=re.I).split())
+
+
+def _blocks(document):
+    """Склеить части пункта только при наличии исходного текста на одной странице."""
+    pending = None
+    for part in document.clause_fragments:
+        page = part.source.page_number
+        if not 1 <= page <= len(document.pages) or part.source.document_id != document.document_id:
+            continue
+        raw = document.pages[page - 1].text
+        if part.text not in raw:
+            continue
+        if pending and part.section_id and part.section_id == pending.section_id and pending.source == part.source:
+            start = raw.find(pending.text)
+            left = start + len(pending.text)
+            right = raw.find(part.text, left)
+            if right >= left and not raw[left:right].strip():
+                pending = replace(pending, text=raw[start:right + len(part.text)])
+                continue
+        if pending:
+            yield pending
+        pending = part
+    if pending:
+        yield pending
+
+
+def _sentences(raw):
+    # Точка в ссылке «(кроме п.1.3. Программы)» не заканчивает предложение.
+    start = 0
+    for match in _SENTENCE.finditer(raw):
+        prefix = raw[start:match.start()]
+        if prefix.count("(") <= prefix.count(")"):
+            yield prefix
+            start = match.end()
+    yield raw[start:]
+
+
+def _items(fragment, ancestors):
+    raw = _FOOTNOTE.split(fragment.text, maxsplit=1)[0].strip()
+    if not raw:
+        return
+    # Маркирование действует до конца списка. Вводное отрицание остаётся отдельной цитатой.
+    markers = [m.start(1) for m in _MARKER.finditer(raw)]
+    if ancestors and _BULLET.match(raw):
+        markers.insert(0, 0)
+    if markers:
+        before = raw[:markers[0]].strip()
+        head = _SENTENCE.split(before)[-1]
+        if (not head and ancestors) or (head.endswith(":") and (_NEGATIVE.search(_text(head)) or ancestors)):
+            intro = (*ancestors, replace(fragment, text=head)) if head else ancestors
+            for start, end in zip(markers, markers[1:] + [len(raw)]):
+                raw_item = raw[start:end].strip()
+                item, *tail = _sentences(raw_item) if end == len(raw) else [raw_item]
+                yield (*intro, replace(fragment, text=item))
+                for sentence in tail:
+                    if _NEGATIVE.search(_text(sentence)):
+                        yield (replace(fragment, text=sentence),)
+            return
+    if ancestors:
+        # Не отбрасываем последующую оговорку к нумерованному подпункту.
+        yield (*ancestors, replace(fragment, text=raw))
+        return
+    for sentence in _sentences(raw):
+        if _NEGATIVE.search(_text(sentence)):
+            yield (replace(fragment, text=sentence),)
+
+
+def _records(document, kind):
+    heads = {}
+    seen = set()
+    continuation = None
+    for part in _blocks(document):
+        page = part.source.page_number
+        if part.text.strip() == str(page) and not part.source.clause_number:
+            continue
+        number = part.source.clause_number
+        if number:
+            heads = {n: path for n, path in heads.items() if number.startswith(n + ".")}
+        parent = heads.get(number.rpartition(".")[0], ()) if number else ()
+        if continuation and not number:
+            previous_page, marker, path = continuation
+            if page == previous_page + 1 and part.text.lstrip().startswith(marker):
+                parent = path
+        continuation = None
+        if number and part.text.endswith(":") and (parent or _NEGATIVE.search(_text(part.text))):
+            heads[number] = (*parent, part)
+            continue
+        for path in _items(part, parent):
+            last = path[-1].text
+            marker = _BULLET.match(last)
+            if marker and last.endswith(";") and len(path) > 1 and _FOOTNOTE.split(
+                    part.text, maxsplit=1)[0].rstrip().endswith(last):
+                continuation = page, marker.group().strip(), path[:-1]
+            if ((last.count("(") > last.count(")") and not last.endswith(";"))
+                    or not last.endswith((".", ";", "!")) or _POINTER.search(_text(last))
+                    or any(len(f.text) > 1600 or _PERSONAL_DATA.search(f.text)
+                           or _PRIVATE.search(_ABBR.sub("", _text(f.text))) for f in path)):
+                continue
+            text = " ".join(_text(f.text) for f in path)
+            key = " ".join(_BULLET.sub("", _NUMBER.sub("", _text(f.text))).casefold() for f in path)
+            if key in seen:
+                continue
+            seen.add(key)
+            identity = f"{kind}:{document.document_id}:{number}:{key}"
+            yield {"id": sha256(identity.encode()).hexdigest()[:20], "text": text,
+                   "citations": [{"role": "basis" if i == 0 else "continuation",
+                                  **_quote(f, document, {"document_kind": kind})}
+                                 for i, f in enumerate(path)]}
+
+
+def _sole_risk(policy):
+    for fragment in policy.clause_fragments:
+        selection = _SELECTION.match(_body(fragment))
+        if not selection:
+            continue
+        raw = re.search(r'По\s+риску\s+[^.!?]+?в\s+п\.\s*\d+(?:\.\d+)+\s+Правил(?:\s+страхования)?\.',
+                        fragment.text, re.I)
+        if raw and _REFERENCE.fullmatch(_text(raw.group())):
+            citation = {"role": "basis", **_quote(fragment, policy, {"document_kind": "policy"}),
+                        "quote": raw.group()}
+            if closed_selection(policy, citation):
+                return selection["name"].casefold()
+    return None
+
+
+_NAMED_RISK = re.compile(r'^(?:\d+(?:\.\d+)*\.? )?при страховании по риску [«"]([^»"]+)[»"](?= не )', re.I)
+_GENERIC = re.compile(r"^(?:в соответствии с настоящими правилами страхования |по настоящему полису \(договору\) также )?"
+                      r"не явля(?:ется|ются) страхов\w+ (?:рисками и страховыми )?случа\w+:? ")
+
+
+def _condition(row):
+    parts = [_BULLET.sub("", _NUMBER.sub("", _text(c["quote"])), count=1).casefold() for c in row["citations"]]
+    text = _GENERIC.sub("", " ".join(parts)).rstrip(".;")
+    text = re.sub(r"(?<=[а-яё])- (?=[а-яё])", "", text)
+    return re.sub(r"^убыток, вызванный: ", "убыток, вызванный ", text).replace("и (или)", "или")
+
+
+def extract_exclusions(policy, rules=None):
+    """Перечислить положения документов без вывода об их применимости к событию."""
+    selected = _sole_risk(policy) if rules is not None else None
+    unique = {}
+    for document, kind in ((policy, "policy"), (rules, "rules")):
+        if document is None:
+            continue
+        for row in _records(document, kind):
+            risk = _NAMED_RISK.search(row["text"])
+            if kind == "rules" and selected and risk and risk[1].casefold() != selected:
+                continue
+            unique.setdefault(_condition(row), row)
+    return list(unique.values())

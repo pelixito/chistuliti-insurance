@@ -12,11 +12,15 @@ GitHub Actions запускает `Repository checks` для pull request в `ma
 npx --yes @fission-ai/openspec@2.2.0 validate --all --strict --no-interactive
 ```
 
-Когда в проект добавится Python-код и автотесты, положите в корень `requirements-dev.txt`. Он должен устанавливать `pytest` и зависимости проекта, включая сам проект, если это нужно для импортов. CI использует Python 3.12. Повторить из корня репозитория в активированном окружении Python 3.12:
+Для запуска проверок из корня проекта нужны Python 3.12, uv и Node.js 24.
+Основная установка пропускает тесты ChromaDB, поэтому CI отдельно запускает их с зависимостями поиска.
 
 ```powershell
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
+uv sync --locked --no-editable
+uv run --locked --no-sync python -m unittest discover -s tests -v
+uv run --locked --no-sync --with-requirements requirements-search.txt python -m unittest discover -s tests -p test_chroma_index.py -v
+node --test tests/*.test.js
+uv audit --locked
 ```
 
 Ключи API храните локально в `.env`. В CI используйте синтетические данные для проверок полисов.

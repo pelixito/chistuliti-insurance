@@ -11,3 +11,7 @@ htmlcov/
 *.egg-info/
 build/
 dist/
+.chroma/
+
+.data/
+.DS_Store

@@ -1,0 +1,100 @@
+"""Подбор правил из доверенного реестра по ссылке в договоре."""
+
+import os
+import re
+from dataclasses import replace
+from functools import lru_cache
+from hashlib import sha256
+from pathlib import Path, PurePosixPath
+
+import httpx
+
+from .models import Policy
+from .paths import RESOURCE_ROOT
+from .pdf_ingestion import read_policy_pdf_bytes
+from .registry import (
+    RegisteredDocument, document_identity, load_document, load_registry, normalize_insurer, regulation_references,
+)
+
+_REGISTRY = RESOURCE_ROOT / "examples" / "public-rules" / "registry.json"
+_MAX_BYTES = 32 * 1024 * 1024
+
+
+def known_rules_pdf(document_id: str) -> bool:
+    """Распознать правила даже с титульным листом без явного заголовка."""
+    try:
+        return any(entry.kind == "rules" and entry.sha256 == document_id
+                   for entry in load_registry(_REGISTRY).values())
+    except (OSError, ValueError):
+        return False
+
+
+def exact_entry(policy: Policy, edition: str) -> RegisteredDocument | None:
+    # Проверяем реквизиты на всех страницах, включая приложения и второй полис.
+    # Сохраняем консервативную проверку всех названий продуктов в шапке.
+    products, insurers = document_identity(policy)
+    if len(products) != 1 or len(insurers) != 1 or "" in insurers:
+        return None
+    product = next(iter(products))
+    regulations = regulation_references("\n".join(page.text for page in policy.pages))
+    matches = [
+        entry for entry in load_registry(_REGISTRY).values()
+        if entry.kind == "rules" and entry.insurance_type == product
+        and entry.edition == edition
+        and (
+            (entry.reference_number is None and normalize_insurer(entry.insurer) in insurers)
+            or (
+                product == "osago" and normalize_insurer(entry.insurer) == "банк россии"
+                and entry.reference_number is not None
+                and regulations == {(entry.edition, entry.reference_number)}
+            )
+        )
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+@lru_cache(maxsize=4)
+def _download(source: str, digest: str) -> Policy:
+    with httpx.stream("GET", source, follow_redirects=False, timeout=5) as response:
+        response.raise_for_status()
+        data = bytearray()
+        for block in response.iter_bytes():
+            if len(data) + len(block) > _MAX_BYTES:
+                raise ValueError("Превышен размер правил.")
+            data.extend(block)
+    if sha256(data).hexdigest() != digest:
+        raise ValueError("Контрольная сумма правил не совпадает.")
+    rules = read_policy_pdf_bytes(bytes(data), PurePosixPath(source).name)
+    return replace(rules, source_url=source)
+
+
+def registered_rules(policy: Policy, edition: str, attachment: Policy | None = None) -> Policy | None:
+    """Сверить приложенный PDF или получить проверенную копию без передачи полиса."""
+    try:
+        entry = exact_entry(policy, edition)
+        if not entry or not entry.sha256:
+            return None
+        if attachment is not None:
+            return attachment if attachment.document_id == entry.sha256 else None
+        if not re.fullmatch(r"https://raw\.githubusercontent\.com/pelixito/chistuliti-insurance/"
+                            r"[a-f0-9]{40}/(?:kasko|osago|dms)/[\w-]+\.pdf", entry.source):
+            return None
+        local_root = os.getenv("INSURANCE_DOCUMENTS_ROOT", "").strip()
+        if local_root:
+            return load_document(_REGISTRY.parent, entry, documents_root=Path(local_root))
+        return _download(entry.source, entry.sha256)
+    except (OSError, ValueError, httpx.HTTPError):
+        return None
+
+
+def with_rule_links(result: dict, rules: Policy | None) -> dict:
+    if not rules or not rules.source_url:
+        return result
+    result["public_rules"] = {"name": rules.source, "pdf_url": rules.source_url}
+    groups = [result, result.get("verdict") or {}, *result.get("fields", []), *result.get("risks", [])]
+    for group in groups:
+        for citation in group.get("citations", []):
+            source = citation["source"]
+            if source["document_kind"] == "rules" and source["document_id"] == rules.document_id:
+                source["pdf_url"] = rules.source_url
+    return result
