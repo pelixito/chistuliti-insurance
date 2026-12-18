@@ -2,6 +2,7 @@
 
 import base64
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
 from time import monotonic, sleep
@@ -191,7 +192,7 @@ def classify_request(facts, model, *, product=None):
     return event_id, search_query if len(search_query) <= 300 else ""
 
 
-def read_uploaded_policy(payload):
+def read_uploaded_policy(payload, *, insurance=True):
     if not isinstance(payload, dict):
         raise RequestError(400, "Выберите PDF и отправьте описание события снова.")
     filename = payload.get("filename")
@@ -213,6 +214,12 @@ def read_uploaded_policy(payload):
         if str(error).startswith("Для сканов"):
             raise RequestError(400, str(error)) from error
         raise RequestError(400, "Не удалось прочитать PDF. Проверьте текстовый слой и защиту файла.") from error
+    if not insurance:
+        return policy
+    text = " ".join(page.text for page in policy.pages).lower()
+    markers = re.findall(r"\b(?:страхов\w*|полис\w*|каско|осаго|дмс|покрыва\w*|франшиз\w*|застрахован\w*)", text)
+    if len(markers) < 2 and not re.search(r"\b(?:каско|осаго|дмс)\b", text):
+        raise RequestError(400, "Не найдены признаки страхового документа. Выберите полис или правила страхования.")
     return policy
 
 

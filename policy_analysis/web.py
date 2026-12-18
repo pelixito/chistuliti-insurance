@@ -29,6 +29,7 @@ WEB_ROOT = RESOURCE_ROOT / "web"
 MAX_REQUEST_BYTES = 8 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
 RULES_INDEX = DEFAULT_INDEX
 STATIC_PATHS = frozenset({
+    "/demo.html", "/demo.js", "/demo.css",
     "/contracts.html", "/contracts.css", "/contracts.js",
     "/profile.css", "/report.css", "/report.js", "/profile.js", "/citation.js",
     "/index.html", "/workspace.html", "/draft.html",
@@ -38,12 +39,41 @@ STATIC_PATHS = frozenset({
 })
 
 
+class ModelBudget:
+    """Общий лимит вызовов модели, включая повторные попытки агента."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.lock = Lock()
+        self.calls = []
+
+    def reserve(self):
+        with self.lock:
+            now = monotonic()
+            self.calls = [t for t in self.calls if t > now - 60]
+            if len(self.calls) >= self.limit:
+                raise RequestError(429, "Лимит GigaChat исчерпан. Повторите через минуту.")
+            self.calls.append(now)
+
+
+MODEL_BUDGET = ModelBudget(60)
+
+
+class LimitedModel:
+    def __init__(self, model):
+        self.model = model
+
+    def invoke(self, messages):
+        MODEL_BUDGET.reserve()
+        return self.model.invoke(messages)
+
+
 def web_model(*, timeout=MODEL_TIMEOUT):
     if not os.getenv("GIGACHAT_CREDENTIALS", "").strip():
         raise RequestError(503, "Добавьте GIGACHAT_CREDENTIALS в .env и перезапустите сервер.")
     if not GIGACHAT_CA_PATH.is_file():
         raise RequestError(503, "Не найден сертификат для подключения к GigaChat.")
-    return create_model(timeout=timeout, max_retries=0)
+    return LimitedModel(create_model(timeout=timeout, max_retries=0))
 
 
 def search_rules(payload, directory):
@@ -87,6 +117,7 @@ def search_rules(payload, directory):
 def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, database_path=STATE_ROOT / ".data" / "app.sqlite3"):
     storage = Storage(database_path)
     analysis_slots = BoundedSemaphore(2)
+    preview_slots = BoundedSemaphore(2)
     login_lock = Lock()
     login_attempts = []
     analysis_attempts = []
@@ -227,23 +258,11 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                     status = 200
                 else:
                     user = self.require_session()
-                    with login_lock:
-                        now = monotonic()
-                        analysis_attempts[:] = [(uid, time) for uid, time in analysis_attempts if time > now - 60]
-                        if len(analysis_attempts) >= 24 or sum(uid == user[0] for uid, _ in analysis_attempts) >= 12:
-                            raise RequestError(429, "Слишком много запросов анализа. Повторите через минуту.")
-                        analysis_attempts.append((user[0], now))
-                    if not analysis_slots.acquire(blocking=False):
-                        raise RequestError(429, "Сервер уже выполняет проверки. Повторите чуть позже.")
-                    try:
-                        payload = self.read_request()
-                        if self.path == "/api/contracts":
-                            factory = model_factory
-                            if model_factory is web_model:
-                                factory = lambda: web_model(timeout=60)
-                            self.send_json(200, contract_request(payload, factory))
-                            return
-                        if self.path == "/api/page-text":
+                    if self.path == "/api/page-text":
+                        if not preview_slots.acquire(blocking=False):
+                            raise RequestError(429, "Предпросмотр занят. Повторите чуть позже.")
+                        try:
+                            payload = self.read_request()
                             page = payload.get("page") if isinstance(payload, dict) else None
                             if type(page) is not int or page < 1:
                                 raise RequestError(400, "Некорректный номер страницы.")
@@ -251,6 +270,24 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                             if page > len(policy.pages):
                                 raise RequestError(400, "В документе нет такой страницы.")
                             self.send_json(200, {"text": policy.pages[page - 1].text})
+                            return
+                        finally:
+                            preview_slots.release()
+                    if not analysis_slots.acquire(blocking=False):
+                        raise RequestError(429, "Сервер уже выполняет проверки. Повторите чуть позже.")
+                    try:
+                        with login_lock:
+                            now = monotonic()
+                            analysis_attempts[:] = [(uid, time) for uid, time in analysis_attempts if time > now - 60]
+                            if len(analysis_attempts) >= 24 or sum(uid == user[0] for uid, _ in analysis_attempts) >= 12:
+                                raise RequestError(429, "Слишком много запросов анализа. Повторите через минуту.")
+                            analysis_attempts.append((user[0], now))
+                        payload = self.read_request()
+                        if self.path == "/api/contracts":
+                            factory = model_factory
+                            if model_factory is web_model:
+                                factory = lambda: web_model(timeout=60)
+                            self.send_json(200, contract_request(payload, factory))
                             return
                         factory = model_factory
                         if model_factory is web_model and isinstance(payload, dict) and payload.get("mode") in ("scenario_set", "profile"):

@@ -11,6 +11,8 @@
 
 - Редактор договоров — `web/contracts.html`, `contracts.css`, `contracts.js` и `policy_analysis/contracts.py`. Для PDF нужны системные шрифты macOS или Liberation 2 в Linux.
 
+- Пробный кабинет без сервера модели — web/demo.html, demo.js, demo.css. Для публикации нужны эти файлы (demo.html как index.html), assets/brand.svg и assets/policy-desk.webp. QR — docs/oblomis-qr.png.
+
 ## Команды из корня (macOS, Python 3.12)
 
 - Запуск — `.venv/bin/python -m policy_analysis.web` → http://127.0.0.1:8765/workspace.html
