@@ -37,8 +37,15 @@ R — ограничение или уточнение. Допустимо ус�
 def verify_profile_rows(model, draft, *, passages):
     """Вернуть только идентификаторы одобренных строк после полной проверки карточки."""
     ids = [row["id"] for row in draft]
+    prompt = _PROFILE_REVIEW
+    if any(p["kind"] == "policy" and p["text"].lower().startswith("застрахованные риски") for p in passages):
+        prompt += """
+Для таблицы «Застрахованные риски» до общей страховой премии допустим также вывод
+об отсутствии отдельного выбора, если в таблице ровно один другой риск, правила
+разрешают раздельный выбор и нет расширения в особых условиях. Это подтверждает
+только состав таблицы. Отказ в выплате из такого сравнения не следует."""
     response = model.invoke([
-        SystemMessage(content=_PROFILE_REVIEW + "\nКлючи внутри decisions — " + ", ".join(ids) + "."),
+        SystemMessage(content=prompt + "\nКлючи внутри decisions — " + ", ".join(ids) + "."),
         HumanMessage(content=json.dumps({"scope": "profile", "evidence": passages, "draft": draft},
                                         ensure_ascii=False)),
     ])

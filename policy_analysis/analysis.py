@@ -14,7 +14,8 @@ from langsmith import tracing_context
 from pydantic import ValidationError
 
 from policy_analysis.agent.claim_basis import cite_selected_basis, same_definition, selected_basis
-from policy_analysis.agent.context import definition, incident_reported
+from policy_analysis.agent.context import definition, incident_reported, schedule_event
+from policy_analysis.agent.risk_schedule import risk_schedule, schedule_answer
 from policy_analysis.agent.exclusions import extract_exclusions
 from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
 from policy_analysis.agent.product_verdict import product_case
@@ -273,8 +274,15 @@ def read_linked_rules(policy, payload):
 
 def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
     """Режим сравнения задаёт локальный прогон. Не читаем его из запроса сайта."""
+    loaded_rules = False
+    active_rules = None
+
     def resolve_rules(policy):
-        return None if policy_only else read_linked_rules(policy, payload)
+        nonlocal loaded_rules, active_rules
+        if not loaded_rules:
+            active_rules = None if policy_only else read_linked_rules(policy, payload)
+            loaded_rules = True
+        return active_rules
 
     if not isinstance(payload, dict):
         raise RequestError(400, "Передайте описание события.")
@@ -396,6 +404,19 @@ def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
     required_rules, edition = (False, None) if policy_only else rule_reference(policy)
     link = None if policy_only else lookup_link(policy)
     product, product_notice = scope or product_scope(policy)
+    if (product == "kasko" and not card and not policy_only
+            and event_id not in ("document_question", "simulation") and "event_id" not in payload
+            and (topic := schedule_event(facts))):
+        matching_rules = resolve_rules(policy)
+        if schedule := risk_schedule(policy, matching_rules):
+            event_id = {"offroad": "accident", "weather": "unsupported"}.get(topic, topic)
+            if audit_enabled and (info := schedule_answer(schedule, topic, facts, policy, matching_rules)):
+                claim = Claim(event_id, facts, [], policy, matching_rules, model, True, {}, None,
+                              schedule_info=info)
+                return _run_claim(claim)
+            if topic == "weather":
+                return {"status": "insufficient_evidence", "verdict": None,
+                        "question": "Какое именно природное явление повредило машину и где это произошло?"}
     described_case = event_id == "document_case" and product in _CASE_GUIDANCE
     # Событие вроде ДТП само по себе не определяет страховой продукт.
     if product in _PRODUCT_QUESTIONS and event_id not in ("document_question", "simulation"):
@@ -461,7 +482,7 @@ def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
 
     rules = None
     if link:
-        rules = read_linked_rules(policy, payload)
+        rules = resolve_rules(policy)
         if rules is None:
             return {"status": "insufficient_evidence", "verdict": None, "requires_rules": True,
                     "event_id": event_id, "message": f"Приложите проверенную копию {link.name} с текстовым слоем."}
@@ -471,7 +492,7 @@ def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
         if edition is None:
             return {"status": "insufficient_evidence", "verdict": None,
                     "message": "Полис ссылается на правила. По тексту полиса нельзя установить нужную редакцию."}
-        rules = read_linked_rules(policy, payload)
+        rules = resolve_rules(policy)
         if rules is None:
             return {"status": "insufficient_evidence", "verdict": None, "requires_rules": True, "event_id": event_id,
                     "message": f"Приложите PDF правил страхования редакции {edition}, на которую ссылается полис."}
@@ -509,10 +530,16 @@ def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
     claim = Claim(event_id=event_id, facts=facts, clauses=clauses, policy=policy, rules=rules,
                   model=model, compare_scope=compare_scope, basis=basis,
                   case_facts=read_case_facts(payload["facts"], payload.get("clarifications", [])))
+    return _run_claim(claim)
+
+
+def _run_claim(claim):
     # Состояние содержит данные полиса. Не отправляем его во внешнюю трассировку.
     with tracing_context(enabled=False):
         answer = CLAIM_GRAPH.invoke({"claim": claim, "result": None})["result"]
-    return with_rule_links({**answer, "event_id": event_id}, rules)
+    if claim.event_id in SUPPORTED_EVENTS:
+        answer = {**answer, "event_id": claim.event_id}
+    return with_rule_links(answer, claim.rules)
 
 
 def _no_clauses(event_id):
@@ -531,6 +558,7 @@ class Claim:
     compare_scope: bool
     case_facts: dict
     basis: dict | None
+    schedule_info: dict | None = None
 
 
 class ClaimState(TypedDict):
@@ -548,6 +576,8 @@ def _first_step(state: ClaimState):
 def _selection(state: ClaimState):
     LOG.info("LangGraph: selection")
     claim = state["claim"]
+    if claim.schedule_info is not None:
+        return {"result": claim.schedule_info}
     claim.model.stage = "проверка выбранного покрытия"
     try:
         result = reviewed_scope_verdict(claim.policy, claim.rules, claim.event_id, claim.facts,

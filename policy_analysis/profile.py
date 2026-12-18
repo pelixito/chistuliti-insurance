@@ -12,6 +12,7 @@ from .agent.rag import ranked_rule_fragments
 from .agent.rule_pack import known_rules_copy
 from .agent.response_json import response_object
 from .agent.review import verify_profile_rows
+from .agent.risk_schedule import risk_schedule, schedule_gaps, schedule_sources
 from .document_questions import _citations, _ranked_fragments
 from .public_rules import known_rules_pdf
 from .registry import _COMPANY_HEADER, _RULES_REFERENCE
@@ -576,6 +577,27 @@ def _check_exclusions(gaps, risks, sources, fragments):
                    "citations": row["citations"] + [c for c in exception if c not in row["citations"]]}
 
 
+def _card_draft(model, instruction, payload, priority):
+    passages = payload["passages"]
+    for attempt in range(2):
+        response = model.invoke([
+            SystemMessage(content=instruction),
+            HumanMessage(content=json.dumps({**payload, "passages": passages}, ensure_ascii=False)),
+        ])
+        text = getattr(response, "content", None)
+        draft = response_object(text)
+        if draft is not None:
+            return draft
+        # Повтор только для оборванного JSON. Отказ сервиса и произвольную прозу не повторяем.
+        if attempt or not isinstance(text, str) or not text.lstrip().startswith(("{", "~~~json", "```json")):
+            break
+        required = [p for p in passages if p["index"] in priority or _SPECIAL_TERMS.search(p["text"])]
+        optional = [p for p in passages if p not in required]
+        passages = required + optional[:len(optional) // 2]
+        instruction += "\nДай только два самых важных поля и одно ограничение. Заверши JSON."
+    return None
+
+
 def profile(policy, rules, model, *, audit_enabled=True):
     """Извлечь карточку и риски за один запрос с отдельной проверкой вывода."""
     if card := non_personal_card(policy):
@@ -597,6 +619,12 @@ def profile(policy, rules, model, *, audit_enabled=True):
                     and rules.clause_fragments[index] is fragment):
                 retrieved[index] = fragment
     priority = _referenced_fragments(policy, rules) if paired_documents else {}
+    schedule = risk_schedule(policy, rules) if product == "kasko" else None
+    if schedule:
+        # Правила и индивидуальный выбор видны модели и в контрольном режиме.
+        table = set(schedule_sources(schedule))
+        for document, kind in ((policy, "policy"), (rules, "rules")):
+            priority[kind].update({i: f for i, f in enumerate(document.clause_fragments) if f in table})
     records = medical_records(policy) if product == "dms" else {}
     explicit_fields = []
     review_indices = set()
@@ -608,6 +636,11 @@ def profile(policy, rules, model, *, audit_enabled=True):
         paired = priority.get(kind, {})
         selected = _profile_fragments(document, kind, matches, labels, product, audit=paired_documents,
                                       priority=paired, records=records if kind == "policy" else ())
+        if schedule:
+            # Убираем нерелевантные совпадения, в том числе согласия на обработку данных.
+            selected = {i: f for i, f in selected.items() if i in paired or
+                        (kind == "policy" and (_SPECIAL_TERMS.search(f.text) or _OPTION_TERMS.search(f.text)
+                                               or _RULES_REFERENCE.search(f.text) or date_condition(f.text)))}
         for original_index, fragment in sorted(selected.items()):
             index = len(fragments)
             fragments[index] = fragment
@@ -626,14 +659,12 @@ def profile(policy, rules, model, *, audit_enabled=True):
          "page": fragment.source.page_number, "clause_number": fragment.source.clause_number}
         for index, fragment in fragments.items()
     ]}
-    response = model.invoke([
-        SystemMessage(content=_INSTRUCTIONS + (_GAP_INSTRUCTIONS if audit else "")
-                      + GUIDANCE.get(product, "") + (_MEDICAL_SOURCES if product == "dms" else "")),
-        HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
-    ])
-    draft = response_object(getattr(response, "content", None))
+    instruction = (_INSTRUCTIONS + (_GAP_INSTRUCTIONS if audit else "")
+                   + GUIDANCE.get(product, "") + (_MEDICAL_SOURCES if product == "dms" else ""))
+    draft = _card_draft(model, instruction, payload, review_indices)
     if draft is None:
-        return missing
+        return {**missing, "status": "error", "retryable": True,
+                "message": "Модель не вернула карточку в нужном формате. Повторите проверку."}
     proposed = expand_sources(draft.get("fields"), references)
     fields = _rows(explicit_fields + proposed, field_labels, sources, fragments, personal=True)
     risks = _rows(expand_sources(draft.get("risks"), references), risk_labels, sources, fragments)
@@ -652,6 +683,8 @@ def profile(policy, rules, model, *, audit_enabled=True):
             gaps = _coverage_gaps(items, sources, fragments)
             if product == "kasko":
                 gaps = kasko_card_gaps(policy, rules, gaps)
+                if schedule:
+                    gaps.extend(schedule_gaps(schedule, policy, rules))
     if product in ("kasko", "dms", "osago"):
         for gap in explicit_policy_gaps(policy):
             if not any(gap["citations"][0]["quote"] in c["quote"] for row in gaps for c in row["citations"]):
