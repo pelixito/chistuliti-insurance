@@ -427,7 +427,18 @@ dialog select { appearance: none; padding-right: 35px; background-image: url("da
 .primary:active:enabled, .send-button:active:enabled, .analysis-actions button:active:enabled, .question-suggestions button:active { transform: scale(.97); }
 .composer { transition: border-color .18s ease, box-shadow .18s ease; }
 .composer:focus-within { outline: 1px solid var(--focus-ring); }
-.message.assistant:last-child .bubble { animation: answer-appear .24s ease-out; }
+.answer-details { margin-top: 8px; }
+.answer-details summary { color: var(--accent-dark); cursor: pointer; font-weight: 600; }
+.bubble p { margin: 0; }
+.bubble ol { margin: 8px 0; padding-inline-start: 1.5em; }
+.bubble li + li { margin-top: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .message.assistant .fresh-answer { animation: reveal-answer .55s ease-out; }
+  @keyframes reveal-answer {
+    from { clip-path: inset(0 0 100%); }
+    to { clip-path: inset(0); }
+  }
+}
 .message.is-loading .bubble { color: var(--muted); border-inline-start: 3px solid var(--accent); }
 .thinking-dots { display: inline-flex; gap: 4px; align-items: center; margin-inline-start: 8px; vertical-align: middle; }
 .thinking-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: thinking-pulse 1.2s ease-in-out infinite; }

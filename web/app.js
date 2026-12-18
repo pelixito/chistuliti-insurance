@@ -10,7 +10,6 @@ const smallScreen = matchMedia("(max-width: 740px)");
 const folderList = byId("folders");
 const nameDialog = byId("name-dialog");
 const itemName = byId("item-name");
-const chatFolder = byId("chat-folder");
 const renameChat = byId("rename-chat");
 const storageNotice = byId("storage-notice");
 const activeButton = byId("active-document");
@@ -49,6 +48,7 @@ const folders = new Map([
   ["ОСАГО", { id: "ОСАГО", name: "ОСАГО", icon: "shield" }],
   ["ДМС", { id: "ДМС", name: "ДМС", icon: "heart" }],
 ]);
+const systemFolders = new Set(folders.keys());
 const connectedMode = location.protocol !== "file:";
 const activeRequests = new Map();
 window.addEventListener("DOMContentLoaded", () => setupProfile());
@@ -160,6 +160,7 @@ async function restoreWorkspace() {
         try {
           const entry = deserialize(record);
           if (target === folders && !entry.icon) entry.icon = "folder";
+          if (target === chats && entry.fileName) applyPdfChatName(entry, entry.fileName);
           target.set(entry.id, entry);
         } catch { showStorageNotice("Не удалось открыть одну из сохранённых записей."); }
       }
@@ -203,8 +204,13 @@ async function save(storeName, entry, remove = false) {
   } catch (error) { showStorageNotice(error.message); return false; }
 }
 
+let desktopSidebarOpen = true;
+
 function setSidebar(open, moveFocus = false) {
   const mobile = smallScreen.matches;
+  const host = mobile ? masthead : document.querySelector(".topbar-title");
+  if (sidebarOpen.parentElement !== host) host.prepend(sidebarOpen);
+  if (!mobile) desktopSidebarOpen = open;
   layout.classList.toggle("mobile-sidebar-open", mobile && open);
   layout.classList.toggle("sidebar-collapsed", !mobile && !open);
   scrim.hidden = !mobile || !open;
@@ -217,7 +223,12 @@ function setSidebar(open, moveFocus = false) {
 sidebarOpen.addEventListener("click", () => setSidebar(true, true));
 sidebarClose.addEventListener("click", () => setSidebar(false, true));
 scrim.addEventListener("click", () => setSidebar(false, true));
-smallScreen.addEventListener("change", () => setSidebar(!smallScreen.matches));
+smallScreen.addEventListener("change", () => {
+  const sidebar = byId("sidebar");
+  const open = !smallScreen.matches && desktopSidebarOpen;
+  const restoreFocus = open ? document.activeElement === sidebarOpen : sidebar.contains(document.activeElement);
+  setSidebar(open, restoreFocus);
+});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !document.querySelector("dialog[open]") && layout.classList.contains("mobile-sidebar-open")) {
     setSidebar(false, true);
@@ -230,13 +241,11 @@ function folderOptions(select, selected) {
   select.value = selected;
 }
 
-function editName({ title, name = "", folderId, submit, action = "Сохранить" }) {
+function editName({ title, name = "", submit, action = "Сохранить" }) {
   byId("name-title").textContent = title;
   byId("save-name").textContent = action;
   itemName.value = name;
   itemName.setCustomValidity("");
-  byId("chat-folder-field").hidden = !folderId;
-  if (folderId) folderOptions(chatFolder, folderId);
   saveName = submit;
   nameDialog.showModal();
   itemName.select();
@@ -252,23 +261,22 @@ byId("name-form").addEventListener("submit", (event) => {
     return;
   }
   nameDialog.close();
-  saveName(name, chatFolder.value);
+  saveName(name);
 });
 
 function newChat(folderId) {
-  editName({
-    title: "Новый чат",
-    name: "Новый чат",
-    folderId,
-    action: "Создать чат",
-    submit(name, selected) {
-      const chat = { id: crypto.randomUUID(), name, category: selected };
-      chats.set(chat.id, chat);
-      loadedChats.add(chat);
-      void save("policies", chat);
-      openChat(chat);
-    },
-  });
+  const chat = { id: crypto.randomUUID(), name: "Новый чат", category: folderId, autoName: true };
+  chats.set(chat.id, chat);
+  loadedChats.add(chat);
+  void save("policies", chat);
+  openChat(chat);
+}
+
+function applyPdfChatName(chat, fileName) {
+  if (chat.autoName ?? (chat.name === "Новый чат")) {
+    chat.name = fileName;
+    chat.autoName = true;
+  }
 }
 
 byId("add-folder").addEventListener("click", () => {
@@ -286,7 +294,6 @@ byId("add-folder").addEventListener("click", () => {
     },
   });
 });
-byId("new-chat").addEventListener("click", () => newChat(category));
 renameChat.addEventListener("click", () => {
   const chat = currentChat;
   editName({
@@ -294,6 +301,7 @@ renameChat.addEventListener("click", () => {
     name: chat.name,
     submit(name) {
       chat.name = name;
+      chat.autoName = false;
       void save("policies", chat);
       updateChatHeader();
       renderFolders();
@@ -318,7 +326,8 @@ byId("delete-chat").addEventListener("click", async () => {
   chats.delete(chat.id);
   if (currentChat?.id === chat.id) {
     activate(null);
-    byId("new-chat").focus();
+    const sidebarVisible = !smallScreen.matches && !layout.classList.contains("sidebar-collapsed");
+    (sidebarVisible ? byId("new-chat-" + chat.category) : sidebarOpen)?.focus();
   } else {
     renderFolders();
   }
@@ -365,29 +374,41 @@ function renderFolders() {
       row.append(button);
       list.append(row);
     }
-    if (!list.children.length) list.append(create("li", "Пока нет чатов", "empty"));
+    const newChatRow = create("li");
+    const addChat = create("button", "+ Новый чат", "folder-new-chat");
+    addChat.id = "new-chat-" + folder.id;
+    addChat.type = "button";
+    addChat.addEventListener("click", () => newChat(folder.id));
+    newChatRow.append(addChat);
+    list.prepend(newChatRow);
 
-    const renameFolder = create("button", "", "icon-button folder-rename");
-    renameFolder.id = "folder-rename-" + folder.id;
-    renameFolder.type = "button";
-    renameFolder.title = "Переименовать папку";
-    renameFolder.setAttribute("aria-label", "Переименовать папку «" + folder.name + "»");
-    renameFolder.setAttribute("aria-haspopup", "dialog");
-    renameFolder.append(icon("edit"));
-    renameFolder.addEventListener("click", () => {
-      editName({
-        title: "Переименовать папку",
-        name: folder.name,
-        submit(name) {
-          folder.name = name;
-          void save("folders", folder);
-          renderFolders();
-          byId(renameFolder.id).focus();
-        },
+    header.append(toggle);
+    if (!systemFolders.has(folder.id)) {
+      const menu = create("details", "", "folder-actions");
+      const more = create("summary", "⋯", "icon-button folder-more");
+      more.id = "folder-more-" + folder.id;
+      more.setAttribute("aria-label", "Действия папки «" + folder.name + "»");
+      const renameFolder = create("button", "Переименовать", "folder-rename");
+      renameFolder.type = "button";
+      renameFolder.setAttribute("aria-haspopup", "dialog");
+      renameFolder.addEventListener("click", () => {
+        menu.open = false;
+        more.focus();
+        editName({
+          title: "Переименовать папку",
+          name: folder.name,
+          submit(name) {
+            folder.name = name;
+            void save("folders", folder);
+            renderFolders();
+            byId(more.id).focus();
+          },
+        });
       });
-    });
 
-    header.append(toggle, renameFolder);
+      menu.append(more, renameFolder);
+      header.append(menu);
+    }
     content.append(list);
     group.append(header, content);
     folderList.append(group);
@@ -442,6 +463,7 @@ async function openChat(chat) {
       const loaded = deserialize(await api("/api/workspace?chat=" + encodeURIComponent(chat.id)));
       if (sequence !== openSequence) return;
       Object.assign(chat, loaded);
+      if (chat.fileName) applyPdfChatName(chat, chat.fileName);
       loadedChats.add(chat);
       savedAttachments.set(chat, { file: chat.file, rules: Object.entries(chat.rulesDocuments ?? {}) });
     } catch (error) {
@@ -460,17 +482,15 @@ async function openChat(chat) {
 }
 
 function renderScenarios(bubble, text) {
-  const match = /^(.*?)^Страховые случаи\r?\n(.*?)^Нестраховые случаи\r?\n(.*)$/ms.exec(text);
-  if (!match) return;
+  const parts = text.split(/^(Страховые случаи|Нестраховые случаи)\r?\n/m);
+  if (parts.length < 3) return;
   bubble.classList.add("scenario-bubble");
   bubble.replaceChildren();
-  if (match[1].trim()) bubble.append(create("p", match[1].trim(), "scenario-summary"));
-
-  const sections = [
-    { title: "Страховые случаи", content: match[2], style: "covered" },
-    { title: "Нестраховые случаи", content: match[3], style: "excluded" },
-  ];
-  for (const { title, content, style } of sections) {
+  if (parts[0].trim()) bubble.append(create("p", parts[0].trim(), "scenario-summary"));
+  for (let i = 1; i < parts.length; i += 2) {
+    const title = parts[i];
+    const style = title === "Страховые случаи" ? "covered" : "excluded";
+    const [content, summary] = parts[i + 1].split(/\n\n(?=Удалось подтвердить)/);
     const section = create("section", "", "scenario-section scenario-" + style);
     section.append(create("h3", title));
     const examples = content.trim().split(/(?:^|\n)\d+\. +/).slice(1);
@@ -488,35 +508,122 @@ function renderScenarios(bubble, text) {
       section.append(create("p", content.trim(), "scenario-summary"));
     }
     bubble.append(section);
+    if (summary) bubble.append(create("p", summary, "scenario-summary"));
   }
 }
 
 function renderClarification(pending, disabled) {
   const panel = byId("clarification");
+  const draft = panel.dataset.chatId === String(currentChat?.id)
+    && panel.querySelector("#clarification-prompt")?.textContent === pending?.question
+    ? panel.querySelector("#clarification-answer")?.value : "";
   panel.hidden = !pending;
   panel.replaceChildren();
   if (!pending) return;
+  panel.dataset.chatId = currentChat.id;
   const title = create("h2", "Уточняющий вопрос");
   title.id = "clarification-title";
   const prompt = create("p", pending.question);
   prompt.id = "clarification-prompt";
   prompt.setAttribute("role", "status");
   const answers = create("div", "", "clarification-answers");
+  const form = create("form", "", "clarification-form");
+  const input = create("textarea");
+  input.id = "clarification-answer";
+  input.rows = 2;
+  input.maxLength = 4000;
+  input.required = true;
+  input.disabled = disabled;
+  input.value = draft || "";
+  input.placeholder = "Ваш ответ";
+  input.setAttribute("aria-label", "Ответ на уточняющий вопрос");
+  input.setAttribute("aria-describedby", "clarification-prompt");
+  const send = create("button", "Отправить ответ");
+  send.type = "submit";
+  send.disabled = disabled;
+  function submitAnswer(answer) {
+    if (!answer.trim()) return;
+    input.setCustomValidity("");
+    void sendQuestion(answer);
+
+  }
+  form.append(input, send);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitAnswer(input.value);
+  });
+  input.addEventListener("input", () => input.setCustomValidity(""));
   const isYesNo = /^\S+ ли\s/iu.test(pending.question) && !/[,;]|\s(?:или|и)\s/iu.test(pending.question);
   for (const answer of isYesNo ? ["Да", "Нет", "Не знаю"] : ["Не знаю"]) {
     const button = create("button", answer);
     button.type = "button";
     button.disabled = disabled;
-    button.addEventListener("click", () => {
-      question.setCustomValidity("");
-      void sendQuestion(answer);
-    });
+    button.addEventListener("click", () => submitAnswer(answer));
     answers.append(button);
   }
-  panel.append(title, prompt, answers);
+  panel.append(title, prompt, answers, form);
 }
 
-function renderChat() {
+function scenarioHistory(chat, kind) {
+  return chat.messages.filter(message => message.scenarioKind === kind &&
+    message.scenarioRules === (chat.activeRulesId ?? null)).flatMap(message => message.scenarioExamples);
+}
+
+function requestScenarios(kind) {
+  const chat = currentChat;
+  if (!chat?.file || activeRequests.has(chat.id) || rulesUploads.has(chat.id) || deletingChats.has(chat.id)) return;
+  const previous = scenarioHistory(chat, kind);
+  const facts = kind === "excluded" ? "Что не покрывается? Приведи пять примеров." : "Что покрывается? Приведи пять примеров.";
+  chat.messages.push({role: "user", text: facts});
+  return requestAnalysis(chat, {mode: "scenario_set", facts, scenario_kind: kind, previous_scenarios: previous.slice(-100)});
+}
+
+function renderAnswer(bubble, message, text, chat) {
+  const lines = text.split(/\n+/).map(line => line.trim()).filter(Boolean);
+  const marker = message.exclusionSources ? /^-\s+/ : /^(?:[-•*]|\d+[.)])\s+/;
+  if (lines.some(line => marker.test(line))) {
+    bubble.replaceChildren();
+    let list;
+    let itemIndex = 0;
+    let container = bubble;
+    for (const line of lines) {
+      if (marker.test(line)) {
+        if (message.exclusionSources?.length > 5 && itemIndex === 5) {
+          container = create("details", "", "answer-details");
+          container.append(create("summary", "Ещё исключения · " + (message.exclusionSources.length - 5)));
+          bubble.append(container);
+          list = null;
+        }
+        if (!list) {
+          list = create("ol");
+          if (message.exclusionSources) list.start = itemIndex + 1;
+          container.append(list);
+        }
+        const item = create("li", line.replace(marker, ""));
+        const indices = message.exclusionSources?.[itemIndex++];
+        if (indices?.length) {
+          const sources = create("details", "", "answer-details");
+          sources.append(create("summary", "Основание в PDF"),
+            citationList(chat, indices.map(index => message.citations[index])));
+          item.append(sources);
+        }
+        list.append(item);
+      } else {
+        list = null;
+        container.append(create("p", line));
+      }
+    }
+  } else if (text.length > 550 && !message.retryable) {
+    const split = text.search(/(?<=.{100})(?:\n|(?<=[.!?])\s)/s);
+    if (split < 0 || split > 480) return;
+    const details = create("details", "", "answer-details");
+    details.append(create("summary", "Подробнее"), create("p", text.slice(split).trim()));
+    bubble.replaceChildren(create("p", text.slice(0, split)), details);
+  }
+}
+
+let lastDisplayed;
+function renderChat(fresh = false) {
   const chat = currentChat;
   const history = chat?.messages ?? [];
   const busy = activeRequests.has(chat?.id);
@@ -530,6 +637,9 @@ function renderChat() {
   activeButton.disabled = deleting;
   byId("welcome").hidden = Boolean(chat?.file || general);
   byId("conversation").hidden = !displayed.length;
+  const scrollBefore = chatScroll.scrollTop;
+  const changed = lastDisplayed !== displayed.at(-1);
+  lastDisplayed = displayed.at(-1);
   messages.replaceChildren();
   for (const message of displayed) {
     const row = create("div", "", "message " + message.role);
@@ -554,6 +664,7 @@ function renderChat() {
       }
     }
     else if (message.numberedSources) renderScenarios(bubble, text);
+    else if (message.role === "assistant" && text) renderAnswer(bubble, message, text, chat);
     if (row.classList.contains("is-loading")) {
       bubble.setAttribute("role", "status");
       const dots = create("span", "", "thinking-dots");
@@ -561,25 +672,45 @@ function renderChat() {
       for (let i = 0; i < 3; i++) dots.append(create("span"));
       bubble.append(dots);
     }
-    if (!message.report && connectedMode && message.citations?.length) {
-      bubble.append(citationList(chat, message.citations, { numbered: message.numberedSources }));
+    if (!message.report && !message.exclusionSources?.length && connectedMode && message.citations?.length) {
+      const sources = create("details", "", "answer-details");
+      sources.append(create("summary", "Источники · " + message.citations.length),
+        citationList(chat, message.citations, { numbered: message.numberedSources }));
+      bubble.append(sources);
     }
+    if (message.scenarioExamples?.length && message === history.at(-1) && !busy &&
+        message.scenarioRules === (chat.activeRulesId ?? null)) {
+      const more = create("button", "Показать ещё 5", "citation-source");
+      more.type = "button";
+      more.addEventListener("click", () => requestScenarios(message.scenarioKind));
+      bubble.append(more);
+    }
+    if (fresh && message === history.at(-1)) bubble.classList.add("fresh-answer");
     row.append(bubble);
     messages.append(row);
   }
-  chatScroll.scrollTop = displayed.length ? chatScroll.scrollHeight : 0;
+
   byId("cancel-analysis").hidden = !busy;
-  composer.hidden = !canSend;
-  renderClarification(
-    canSend && !busy ? chat.pendingAnalysis : null,
-    uploading || deleting,
-  );
-  suggestions.hidden = general || !canSend || busy || uploading || history.some(message => message.role === "user");
+  const pending = canSend ? chat.pendingAnalysis : null;
+  const hasPolicy = Boolean(canSend && chat?.file);
+  const actionsDisabled = busy || uploading || deleting;
+  composer.hidden = !canSend || Boolean(pending);
+  renderClarification(pending, actionsDisabled);
+  suggestions.hidden = !hasPolicy || Boolean(pending) || actionsDisabled;
   analysisActions.hidden = !canSend;
   attachRules.hidden = general;
   localChatEntry.hidden = connectedMode;
-  byId("simulate-incidents").hidden = !connectedMode || !chat?.file;
-  byId("simulate-incidents").disabled = busy || uploading || deleting;
+  for (const id of ["check-gaps", "show-exclusions"]) {
+    byId(id).hidden = !hasPolicy;
+    byId(id).disabled = actionsDisabled;
+  }
+  const incidentsMenu = byId("simulate-incidents");
+  const moreMenu = byId("composer-more");
+  incidentsMenu.hidden = !hasPolicy;
+  if (!hasPolicy || actionsDisabled) incidentsMenu.open = false;
+  for (const button of incidentsMenu.querySelectorAll("button")) button.disabled = actionsDisabled;
+  moreMenu.hidden = !hasPolicy && !chat?.pendingAnalysis && !chat?.retryAnalysis;
+  if (moreMenu.hidden) moreMenu.open = false;
   attachRules.disabled = busy || uploading || deleting;
   attachRules.textContent = chat?.activeRulesId ? "Заменить PDF правил" : "Приложить PDF правил";
   retryAnalysis.hidden = !chat?.retryAnalysis || chat.needsRules;
@@ -597,11 +728,16 @@ function renderChat() {
     rulesList.append(button);
   }
   rulesList.hidden = !rulesList.childElementCount;
-  question.placeholder = chat?.pendingAnalysis ? "Ответьте на уточняющий вопрос…" : general ? "Задайте вопрос о страховании…" : "Задайте вопрос о договоре или опишите событие…";
+  question.placeholder = general ? "Вопрос о страховании…" : "Вопрос или событие…";
   question.setAttribute("aria-label", question.placeholder);
-  if (byId("clarification").hidden) question.removeAttribute("aria-describedby");
-  else question.setAttribute("aria-describedby", "clarification-prompt");
   window.refreshProfile?.();
+  const last = messages.lastElementChild;
+  if (!last) chatScroll.scrollTop = 0;
+  else if (!changed) chatScroll.scrollTop = scrollBefore;
+  else {
+    const top = last.getBoundingClientRect().top - chatScroll.getBoundingClientRect().top;
+    chatScroll.scrollTop += top - 16;
+  }
   privacyText.textContent = general ? "Вопрос отправляется в GigaChat." : canSend
     ? "Описание события, уточнения и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
     : "Файлы сохраняются в вашем аккаунте на локальном сервере.";
@@ -653,8 +789,9 @@ async function sendQuestion(text) {
     Array.from(input.facts).length,
   );
   if (length > 4000) {
-    question.setCustomValidity("Описание и уточнения слишком длинные. Сократите ответ или начните новый случай.");
-    question.reportValidity();
+    const field = byId("clarification-answer") ?? question;
+    field.setCustomValidity("Описание и уточнения слишком длинные. Сократите ответ или начните новый случай.");
+    field.reportValidity();
     return;
   }
 
@@ -665,13 +802,32 @@ async function sendQuestion(text) {
   await requestAnalysis(chat, input);
 }
 
-byId("simulate-incidents").addEventListener("click", () => {
-  const chat = currentChat;
-  if (!chat?.file || activeRequests.has(chat.id) || rulesUploads.has(chat.id) || deletingChats.has(chat.id)) return;
-  const facts = "Составь по полису пять страховых и пять нестраховых случаев.";
-  chat.messages.push({ role: "user", text: facts });
-  delete chat.pendingAnalysis;
-  void requestAnalysis(chat, { mode: "scenario_set", facts });
+const actionMenus = document.querySelectorAll(".composer-menu");
+for (const menu of actionMenus) {
+  menu.addEventListener("toggle", () => {
+    if (menu.open) for (const other of actionMenus) if (other !== menu) other.open = false;
+  });
+}
+document.addEventListener("click", event => {
+  for (const menu of actionMenus) {
+    if (!menu.contains(event.target) || event.target.closest("button")) menu.open = false;
+  }
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  for (const menu of actionMenus) {
+    if (menu.open) {
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    }
+  }
+});
+
+byId("simulate-incidents").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-scenario-kind]");
+  if (!button || button.disabled) return;
+  byId("simulate-incidents").open = false;
+  void requestScenarios(button.dataset.scenarioKind);
 });
 
 async function requestAnalysis(chat, input) {
@@ -720,10 +876,17 @@ async function requestAnalysis(chat, input) {
     if (result.question) chat.pendingAnalysis = { input: eventInput, question: result.question };
     if (result.retryable || result.requires_rules) chat.retryAnalysis = eventInput;
     if (result.requires_rules) chat.needsRules = true;
-    history.push(assistantReply(result, input));
+    const reply = assistantReply(result, input);
+    if (result.exclusion_sources?.length) reply.exclusionSources = result.exclusion_sources;
+    if (input.scenario_kind && result.scenario_examples?.length) {
+      reply.scenarioKind = input.scenario_kind;
+      reply.scenarioRules = chat.activeRulesId ?? null;
+      reply.scenarioExamples = result.scenario_examples;
+    }
+    history.push(reply);
     void save("policies", chat);
   }
-  if (currentChat?.id === chat.id) renderChat();
+  if (currentChat?.id === chat.id) renderChat(true);
 }
 
 function updateComposer() {
@@ -734,10 +897,19 @@ function updateComposer() {
 suggestions.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
+  byId("composer-more").open = false;
   question.value = button.textContent;
   question.setCustomValidity("");
   updateComposer();
   question.focus();
+});
+
+byId("show-exclusions").addEventListener("click", () => {
+  const chat = currentChat;
+  if (!chat?.file || activeRequests.has(chat.id) || rulesUploads.has(chat.id) || deletingChats.has(chat.id)) return;
+  const facts = "Какие есть исключения?";
+  chat.messages.push({ role: "user", text: facts });
+  void requestAnalysis(chat, { facts });
 });
 
 question.addEventListener("input", () => {
@@ -838,7 +1010,8 @@ byId("category-form").addEventListener("submit", (event) => {
   event.preventDefault();
   if (!pendingFile || !categoryDialog.open) return;
   if (deletingChats.has(currentChat?.id)) return;
-  const chat = currentChat ?? { id: crypto.randomUUID(), category: policyCategory.value, name: pendingFile.name };
+  const chat = currentChat ?? { id: crypto.randomUUID(), category: policyCategory.value, autoName: true };
+  applyPdfChatName(chat, pendingFile.name);
   const keepHistory = !chat.file && chat.messages?.length;
   chat.file = pendingFile.slice(0, pendingFile.size, "application/pdf");
   chat.fileName = pendingFile.name;
@@ -855,7 +1028,6 @@ byId("category-form").addEventListener("submit", (event) => {
   void save("policies", chat);
   categoryDialog.close();
   activate(chat);
-  if (connectedMode) profileUploaded(chat);
   (connectedMode ? question : activeButton).focus();
 });
 categoryDialog.addEventListener("close", () => { pendingFile = null; });

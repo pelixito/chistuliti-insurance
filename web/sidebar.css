@@ -1,0 +1,47 @@
+.open-sidebar {
+  width: auto;
+  flex-basis: auto;
+  grid-auto-flow: column;
+  gap: 7px;
+  padding-inline: 10px;
+  border: 1px solid var(--border);
+  background: var(--control-surface);
+  color: var(--accent-dark);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.folder-actions {
+  position: relative;
+}
+
+.folder-more {
+  list-style: none;
+  cursor: pointer;
+  font-size: 22px;
+}
+
+.folder-more::-webkit-details-marker {
+  display: none;
+}
+
+.folder-rename {
+  position: absolute;
+  inset: 100% 0 auto auto;
+  z-index: 1;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--canvas);
+  color: var(--accent-dark);
+}
+
+.folder-rename:hover, .documents .folder-new-chat:hover {
+  background: var(--control-hover);
+}
+
+.documents .folder-new-chat {
+  background: var(--control-surface);
+  color: var(--accent-dark);
+  font-weight: 650;
+}

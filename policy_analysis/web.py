@@ -32,7 +32,7 @@ STATIC_PATHS = frozenset({
     "/contracts.html", "/contracts.css", "/contracts.js",
     "/profile.css", "/report.css", "/report.js", "/profile.js", "/citation.js",
     "/index.html", "/workspace.html", "/draft.html",
-    "/styles.css", "/home.css", "/app.js", "/home.js", "/rules.js", "/theme.js",
+    "/styles.css", "/sidebar.css", "/composer.css", "/home.css", "/app.js", "/home.js", "/rules.js", "/theme.js",
     "/assets/brand.svg", "/assets/kasko-canopy.webp", "/assets/kasko-car-lighting.webp",
     "/assets/kasko-road-background.webp", "/assets/kasko-spruce.webp", "/assets/policy-desk.webp",
 })

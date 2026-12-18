@@ -8,10 +8,12 @@
   <title>Мои полисы · Обломис</title>
   <link rel="icon" href="assets/brand.svg?v=3" type="image/svg+xml">
   <script src="theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="styles.css?v=8">
+  <link rel="stylesheet" href="sidebar.css">
   <link rel="stylesheet" href="report.css">
   <link rel="stylesheet" href="profile.css">
-  <script src="app.js?v=21" defer></script>
+  <link rel="stylesheet" href="composer.css">
+  <script src="app.js?v=23" defer></script>
   <script src="citation.js" defer></script>
   <script src="report.js" defer></script>
   <script src="profile.js" defer></script>
@@ -47,9 +49,7 @@
         <span>Обломис</span>
       </a>
       <div class="masthead-actions">
-        <button class="icon-button open-sidebar" id="open-sidebar" type="button" aria-label="Открыть боковую панель" aria-controls="sidebar"><svg><use href="#panel"/></svg></button>
-        <a class="new-chat contracts-link" href="contracts.html" title="Редактор договоров" aria-label="Договоры"><svg aria-hidden="true"><use href="#file"/></svg><span>Договоры</span></a>
-        <button class="new-chat" id="new-chat" type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#edit"/></svg><span>Новый чат</span></button>
+        <button class="icon-button open-sidebar" id="open-sidebar" type="button" aria-controls="sidebar" aria-expanded="false"><svg aria-hidden="true"><use href="#panel"/></svg><span>Папки</span></button>
         <div class="account-control">
           <button class="account" id="account" type="button" aria-label="Гость — меню аккаунта" aria-expanded="false" aria-controls="account-menu">
             <span class="avatar" id="avatar" aria-hidden="true">Г</span>
@@ -116,19 +116,31 @@
       <footer class="chat-footer">
         <div class="content-width">
           <div class="analysis-actions" id="analysis-actions" hidden>
-            <button type="button" id="simulate-incidents" hidden>Симулировать происшествия</button>
-            <button type="button" id="attach-policy-rules">Приложить PDF правил</button>
+            <button type="button" id="check-gaps" hidden>Проверить пробелы</button>
+            <button type="button" id="show-exclusions" hidden>Исключения</button>
+            <details class="composer-menu" id="simulate-incidents" name="composer-menu" hidden>
+              <summary>Происшествия ▾</summary>
+              <div class="composer-menu-content">
+                <button type="button" data-scenario-kind="excluded">Что не покрывается · 5</button>
+                <button type="button" data-scenario-kind="covered">Что покрывается · 5</button>
+              </div>
+            </details>
+            <details class="composer-menu" id="composer-more" name="composer-menu" hidden>
+              <summary>Ещё ▾</summary>
+              <div class="composer-menu-content">
+                <button type="button" id="attach-policy-rules">Приложить PDF правил</button>
+                <button type="button" id="new-analysis" hidden>Начать новый случай</button>
+                <div class="analysis-actions" id="rules-documents" aria-label="Приложенные правила" hidden></div>
+                <div class="question-suggestions" id="question-suggestions" aria-label="Примеры вопросов" hidden>
+                  <button type="button">Какие риски покрывает полис?</button>
+                  <button type="button">Какая франшиза указана в полисе?</button>
+                </div>
+              </div>
+            </details>
             <button type="button" id="cancel-analysis" hidden>Остановить ожидание</button>
             <button type="button" id="retry-analysis" hidden>Повторить проверку</button>
-            <button type="button" id="new-analysis" hidden>Начать новый случай</button>
           </div>
-          <div class="analysis-actions" id="rules-documents" aria-label="Приложенные правила" hidden></div>
           <p class="storage-notice" id="rules-file-notice" role="status" hidden></p>
-          <div class="question-suggestions" id="question-suggestions" aria-label="Примеры вопросов" hidden>
-            <button type="button">Какие риски покрывает полис?</button>
-            <button type="button">Какие есть исключения?</button>
-            <button type="button">Какая франшиза указана в полисе?</button>
-          </div>
           <section id="clarification" class="clarification" aria-labelledby="clarification-title" hidden></section>
           <form class="composer" id="composer" hidden>
             <textarea id="question" rows="1" maxlength="4000" placeholder="Опишите, что произошло…" aria-label="Описание события" required></textarea>
@@ -166,10 +178,6 @@
       <div class="dialog-heading"><h2 id="name-title"></h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
       <label for="item-name">Название</label>
       <input id="item-name" maxlength="70" required autofocus>
-      <div class="name-folder-field" id="chat-folder-field" hidden>
-        <label for="chat-folder">Папка</label>
-        <select id="chat-folder"></select>
-      </div>
       <button class="primary dialog-submit" id="save-name" type="submit">Сохранить</button>
     </form>
   </dialog>

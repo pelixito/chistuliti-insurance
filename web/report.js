@@ -133,7 +133,7 @@ function renderEventSummary(bubble, message, chat) {
   });
   bubble.classList.add("event-summary");
   bubble.replaceChildren(create("p", "Предварительная оценка", "report-note"),
-    create("h3", eventOutcome(report.outcome)), open);
+    create("h3", eventOutcome(report.outcome)), create("p", report.reason), open);
 }
 
 function reportPlanFacts(report) {
