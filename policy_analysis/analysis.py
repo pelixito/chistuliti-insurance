@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from policy_analysis.agent.claim_basis import cite_selected_basis, same_definition, selected_basis
 from policy_analysis.agent.context import definition, incident_reported, schedule_event
 from policy_analysis.agent.risk_schedule import risk_schedule, schedule_answer
+from policy_analysis.agent.audit_topics import find_topics, topic_rows
 from policy_analysis.agent.card_gaps import explicit_policy_gaps
 from policy_analysis.agent.exclusions import exclusion_overview, extract_exclusions, is_exclusion_overview
 from policy_analysis.agent.gigachat import HumanMessage, SystemMessage
@@ -23,7 +24,7 @@ from policy_analysis.agent.product_verdict import product_case
 from policy_analysis.agent.gap_candidates import intentional_damage, reviewed_event_scope
 from policy_analysis.agent.kasko_conditions import apply_kasko_conditions
 from policy_analysis.agent.kasko_scope_verdict import reviewed_scope_verdict
-from policy_analysis.agent.acceptance import DATE_QUESTION as ACCEPTANCE_QUESTION, acceptance_followup
+from policy_analysis.agent.acceptance import DATE_QUESTION as ACCEPTANCE_QUESTION, acceptance_followup, date_condition
 from policy_analysis.agent.product import product_scope
 from policy_analysis.agent.rule_pack import known_rules_copy, lookup_link
 from policy_analysis.agent.verdict_agent import TRUSTED_QUESTIONS, clarification_question, run_agent
@@ -35,7 +36,7 @@ from policy_analysis.agent.review import verify_model_answer
 from policy_analysis.agent.response_json import response_object
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
 from policy_analysis.profile import is_rules_document, non_personal_card, profile
-from policy_analysis.public_rules import exact_entry, registered_rules, with_rule_links
+from policy_analysis.public_rules import dated_entry, exact_entry, registered_rules, with_rule_links
 from policy_analysis.registry import matches_rule_edition, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
 
@@ -251,8 +252,11 @@ def read_linked_rules(policy, payload):
     attachment = payload.get("rules_document")
     if link and attachment is None:
         return link.load()
+    _, edition = rule_reference(policy)
+    dated = dated_entry(policy) if not edition and not link else None
+    if dated:
+        edition = dated.edition
     if attachment is None:
-        _, edition = rule_reference(policy)
         return registered_rules(policy, edition) if edition else None
     try:
         rules = read_uploaded_policy(attachment)
@@ -260,7 +264,8 @@ def read_linked_rules(policy, payload):
         raise RequestError(error.status, f"Файл правил. {error}") from error
     if link:
         return rules if link.accepts(rules.document_id) else None
-    _, edition = rule_reference(policy)
+    if dated:
+        return rules if dated.sha256 == rules.document_id else None
     if edition is None:
         return None
     try:
@@ -304,20 +309,39 @@ def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
             "unsupported" if product_scope(policy)[0] not in ("kasko", "dms", "osago") else
             "paired" if rules is not None else "missing_rules"
         )
-        if payload.get("audit_view") is True and audit_status != "paired":
-            gaps = list(explicit_policy_gaps(policy)) if audit_status == "missing_rules" else []
-            card = {"status": "ok", "audit_status": audit_status, "audit_only": True, "fields": [], "risks": gaps}
-            if audit_status == "missing_rules":
+        audit_view = payload.get("audit_view") is True
+
+        def local_audit():
+            product = product_scope(policy)[0]
+            supported = audit_status in ("missing_rules", "paired")
+            topics = find_topics(product, policy, rules) if supported else {}
+            card = {"status": "ok", "audit_status": audit_status, "audit_only": True, "fields": [],
+                    "risks": list(explicit_policy_gaps(policy)) if supported else [],
+                    "exclusions": extract_exclusions(policy, rules) if supported else [],
+                    "audit_topics": topic_rows(topics, policy, rules)}
+            if audit_status == "paired":
+                card.update(partial=True, rules_notice="Не удалось завершить сравнение. Ниже доступны пункты документов. Повторите проверку позже.")
+            elif audit_status == "missing_rules":
                 _, edition = rule_reference(policy)
                 if payload.get("rules_document"):
                     card["rules_notice"] = "Связь приложенных правил с этим полисом не подтверждена."
                 elif edition:
                     card["rules_notice"] = f"В полисе указана редакция {edition}."
-            return card
-        model = WebModel(model_factory(), timeout=35, budget=75)
-        model.stage = "карточка полиса"
+                elif any(date_condition(" ".join(page.text.split())) for page in policy.pages):
+                    card["rules_notice"] = ("Нужны правила на дату заключения договора. Не удалось подтвердить "
+                                            "дату или срок действия редакции. Уточните редакцию у страховщика.")
+                else:
+                    card["rules_notice"] = "В полисе не удалось однозначно определить редакцию правил."
+            return with_rule_links(card, rules)
+
+        if audit_view and audit_status != "paired":
+            return local_audit()
         try:
+            model = WebModel(model_factory(), timeout=35, budget=75)
+            model.stage = "карточка полиса"
             card = profile(policy, rules, model, audit_enabled=audit_enabled)
+            if audit_view and card.get("status") != "ok":
+                return local_audit()
             card["audit_status"] = audit_status
             card["exclusions"] = extract_exclusions(policy, rules)
             if policy_only:
@@ -340,6 +364,8 @@ def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
             return with_rule_links(card, rules)
         except Exception as error:
             LOG.warning("Карточка не получена: %s", type(error).__name__)
+            if audit_view:
+                return local_audit()
             return {"status": "error", "verdict": None, "retryable": True,
                     "message": "Не удалось составить карточку полиса. Повторите проверку."}
     if payload.get("mode") == "scenario_set" and "facts" not in payload:
@@ -448,6 +474,8 @@ def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
         event_id = "document_question"
     required_rules, edition = (False, None) if policy_only else rule_reference(policy)
     link = None if policy_only else lookup_link(policy)
+    if required_rules and not edition and not link and (dated := dated_entry(policy)):
+        edition = dated.edition
     product, product_notice = scope or product_scope(policy)
     if (product == "kasko" and not card and not policy_only
             and event_id not in ("document_question", "simulation") and "event_id" not in payload

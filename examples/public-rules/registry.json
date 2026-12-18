@@ -34,6 +34,9 @@
     "insurance_type": "kasko",
     "kind": "rules",
     "edition": "2025-05-29",
+    "rules_title": "Правила страхования средств наземного транспорта",
+    "effective_from": "2025-05-29",
+    "verified_through": "2025-05-29",
     "sha256": "9a99eb09e431293542bea4ec47ce9339d686e0ede41dc539fe676c5b6d78bc99"
   },
   "kasko-sogaz-2024-03-01": {

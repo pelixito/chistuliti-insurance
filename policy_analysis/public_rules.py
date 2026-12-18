@@ -1,5 +1,6 @@
 """Подбор правил из доверенного реестра по ссылке в договоре."""
 
+from datetime import date
 import os
 import re
 from dataclasses import replace
@@ -13,7 +14,7 @@ from .models import Policy
 from .paths import RESOURCE_ROOT
 from .pdf_ingestion import read_policy_pdf_bytes
 from .registry import (
-    RegisteredDocument, document_identity, load_document, load_registry, normalize_insurer, regulation_references,
+    _DATE, _normalize_edition, _editions, RegisteredDocument, document_identity, load_document, load_registry, normalize_insurer, regulation_references,
 )
 
 _REGISTRY = RESOURCE_ROOT / "examples" / "public-rules" / "registry.json"
@@ -27,6 +28,44 @@ def known_rules_pdf(document_id: str) -> bool:
                    for entry in load_registry(_REGISTRY).values())
     except (OSError, ValueError):
         return False
+
+
+_SIGNED = re.compile(
+    rf"\b(?:дата\s+(?:заключения\s+(?:договора|полиса)|акцепта)|договор\s+заключ[её]н)"
+    rf"\s*[:—-]?\s*({_DATE})(?![\w/-]|\.\d)", re.I,
+)
+_AS_OF = re.compile(
+    r"\bв редакции,?\s+действующ\w+ на (?:дату|момент) (?:заключения (?:договора|полиса)|акцепта)\b", re.I,
+)
+
+
+def dated_entry(policy: Policy) -> RegisteredDocument | None:
+    """Выбор только по явной отсылке к периоду, подтверждённому в реестре."""
+    text = " ".join(" ".join(page.text for page in policy.pages).casefold().split())
+    if not _AS_OF.search(text) or _editions(text) or re.search(
+            r"\b(?:не применяются|вместо|утративш\w* силу|не действуют)\b", text):
+        return None
+    try:
+        dates = {date.fromisoformat(_normalize_edition(raw)) for raw in _SIGNED.findall(text)}
+        if len(dates) != 1:
+            return None
+        signed = dates.pop()
+        products, insurers = document_identity(policy)
+        candidates = []
+        for entry in load_registry(_REGISTRY).values():
+            if (entry.kind != "rules" or not entry.sha256 or entry.reference_number
+                    or products != {entry.insurance_type} or insurers != {normalize_insurer(entry.insurer)}
+                    or not (entry.effective_from and entry.verified_through and entry.rules_title)):
+                continue
+            if not date.fromisoformat(entry.effective_from) <= signed <= date.fromisoformat(entry.verified_through):
+                continue
+            title = re.escape(entry.rules_title.casefold())
+            references = list(re.finditer(r"\b" + title + r"\b[^.;!?]{0,80}" + _AS_OF.pattern, text))
+            if references and len(references) == len(_AS_OF.findall(text)):
+                candidates.append(entry)
+        return candidates[0] if len(candidates) == 1 else None
+    except (OSError, ValueError):
+        return None
 
 
 def exact_entry(policy: Policy, edition: str) -> RegisteredDocument | None:
@@ -68,6 +107,35 @@ def _download(source: str, digest: str) -> Policy:
     return replace(rules, source_url=source)
 
 
+def cached_rule_pdf(digest: str) -> bytes | None:
+    """Выдавать только проверенную копию правил из локального публичного корпуса."""
+    root = os.getenv("INSURANCE_DOCUMENTS_ROOT", "").strip()
+    if not root or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        return None
+    try:
+        for entry in load_registry(_REGISTRY).values():
+            if entry.kind != "rules" or entry.sha256 != digest:
+                continue
+            match = re.fullmatch(r"https://raw\.githubusercontent\.com/pelixito/chistuliti-insurance/"
+                                 r"[a-f0-9]{40}/((?:kasko|osago|dms)/[\w-]+\.pdf)", entry.source)
+            if match:
+                with (Path(root) / match[1]).open("rb") as stream:
+                    data = stream.read(_MAX_BYTES + 1)
+                if len(data) <= _MAX_BYTES and sha256(data).hexdigest() == digest:
+                    return data
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+@lru_cache(maxsize=8)
+def _verified_local_rules(root: Path, metadata: str) -> Policy:
+    # Хеш проверяется заново до каждого обращения к кешу. Храним только публичные правила.
+    entry = RegisteredDocument.model_validate_json(metadata)
+    document = load_document(_REGISTRY.parent, entry, documents_root=root)
+    return replace(document, source_url=f"/api/verified-rules/{entry.sha256}.pdf")
+
+
 def registered_rules(policy: Policy, edition: str, attachment: Policy | None = None) -> Policy | None:
     """Сверить приложенный PDF или получить проверенную копию без передачи полиса."""
     try:
@@ -81,6 +149,8 @@ def registered_rules(policy: Policy, edition: str, attachment: Policy | None = N
             return None
         local_root = os.getenv("INSURANCE_DOCUMENTS_ROOT", "").strip()
         if local_root:
+            if cached_rule_pdf(entry.sha256):
+                return _verified_local_rules(Path(local_root), entry.model_dump_json())
             return load_document(_REGISTRY.parent, entry, documents_root=Path(local_root))
         return _download(entry.source, entry.sha256)
     except (OSError, ValueError, httpx.HTTPError):
@@ -92,6 +162,8 @@ def with_rule_links(result: dict, rules: Policy | None) -> dict:
         return result
     result["public_rules"] = {"name": rules.source, "pdf_url": rules.source_url}
     groups = [result, result.get("verdict") or {}, *result.get("fields", []), *result.get("risks", [])]
+    groups.extend(result.get("exclusions", []))
+    groups.extend(result.get("audit_topics", []))
     for group in groups:
         for citation in group.get("citations", []):
             source = citation["source"]

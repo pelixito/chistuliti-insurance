@@ -23,6 +23,7 @@ from policy_analysis.agent.rule_pack import local_links
 from policy_analysis.analysis import MAX_PDF_BYTES, MODEL_TIMEOUT, RequestError, analyze, read_uploaded_policy
 from policy_analysis.paths import GIGACHAT_CA_PATH, RESOURCE_ROOT, STATE_ROOT
 from policy_analysis.rule_index import semantic_search
+from policy_analysis.public_rules import cached_rule_pdf
 
 
 WEB_ROOT = RESOURCE_ROOT / "web"
@@ -158,7 +159,7 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                     self.send_json(error.status, {"message": str(error)})
                     return
                 entry = next((item for item in local_links().values() if item.url == self.path), None)
-                data = entry.read_verified() if entry else None
+                data = entry.read_verified() if entry else cached_rule_pdf(Path(self.path).stem)
                 if not data:
                     self.send_json(404, {"message": "Эта копия правил недоступна."})
                     return
@@ -299,6 +300,9 @@ def main():
     parser.add_argument("--rules-index", type=Path, default=RULES_INDEX, help="Каталог индекса публичных правил.")
     options = parser.parse_args()
     load_dotenv(STATE_ROOT / ".env")
+    corpus = STATE_ROOT / ".data" / "public-corpus"
+    if corpus.is_dir():
+        os.environ.setdefault("INSURANCE_DOCUMENTS_ROOT", str(corpus))
     with make_server(options.port, rules_index=options.rules_index) as server:
         print(f"Откройте http://127.0.0.1:{server.server_port}/", flush=True)
         try:
