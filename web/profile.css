@@ -83,3 +83,25 @@
 .policy-exclusions summary { cursor: pointer; color: var(--accent-dark); font-weight: 650; }
 .policy-exclusions .policy-value { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; overflow-wrap: anywhere; }
 .policy-exclusions .citation-source { display: block; min-height: 36px; }
+
+.audit-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 18px;
+  padding: 14px 18px;
+  border: 1px solid var(--control-border);
+  border-radius: 14px;
+  background: var(--control-surface);
+}
+.audit-preview[hidden] { display: none; }
+.audit-preview strong { color: var(--accent-dark); font-size: 15px; }
+.audit-preview p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
+.audit-preview > div { flex: 1 1 280px; min-width: 0; }
+.audit-group { margin: 14px 0; border-top: 1px solid var(--border); padding-top: 12px; }
+.audit-group > summary { cursor: pointer; color: var(--accent-dark); font-weight: 650; }
+.audit-group article { padding: 10px 0; }
+.audit-group h4 { margin: 0 0 6px; }
+.audit-group article + article { border-top: 1px solid var(--border); }

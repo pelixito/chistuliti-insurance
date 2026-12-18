@@ -30,7 +30,57 @@ function setupProfile() {
   refreshProfile();
 }
 
+const auditErrors = new WeakMap();
+
+async function startAudit(chat) {
+  const file = chat.file;
+  const rulesId = chat.activeRulesId;
+  auditErrors.delete(chat);
+  try {
+    await loadPolicyProfile(chat, true);
+  } catch (error) {
+    if (chat.file === file && chat.activeRulesId === rulesId) {
+      auditErrors.set(chat, error.name === "Error" ? error.message : "Проверка прервалась. Попробуйте ещё раз.");
+    }
+  } finally {
+    if (chat === currentChat) refreshProfile();
+  }
+}
+
+function renderPreview(chat) {
+  const panel = byId("audit-preview");
+  panel.replaceChildren();
+  const data = chat?.auditPreview ?? chat?.policyProfile;
+  const job = policyJobs.get(chat);
+  const pending = job && job.file === chat.file && job.rulesId === chat.activeRulesId;
+  const error = auditErrors.get(chat);
+  panel.hidden = !connectedMode || !chat?.file || !(pending || data?.audit_status || error);
+  if (panel.hidden) return;
+  const title = create("strong", "Проверяем полис…");
+  const description = create("p", "Можно продолжать переписку.");
+  const text = create("div");
+  text.append(title, description);
+  panel.append(text);
+  if (pending) return;
+  if (error) {
+    title.textContent = "Проверка не завершена";
+    description.textContent = error;
+  } else {
+    const {gaps, notice} = auditSummary(data);
+    title.textContent = gaps.length ? "Возможные пробелы · " + gaps.length :
+      data.partial || data.audit_status !== "paired" ? "Проверка по документу" : "Полис и правила проверены";
+    description.textContent = data.audit_status === "missing_rules"
+      ? "Правила не подтверждены. Явных исключений в полисе найдено: " + (data.exclusions?.length ?? 0) + "."
+      : notice;
+  }
+  const open = create("button", error ? "Повторить" : "Открыть разбор", "citation-source");
+  open.type = "button";
+  open.addEventListener("click", () => error ? startAudit(chat) : displayPolicy(chat, null, true));
+  panel.append(open);
+}
+
 function refreshProfile() {
+  renderPreview(currentChat);
   const button = byId("show-policy-profile");
   if (!button) return;
   const chat = currentChat;
@@ -66,7 +116,9 @@ async function loadPolicyProfile(chat, audit = false) {
   const file = chat.file;
   const rulesId = chat.activeRulesId;
   if (!file) throw new Error("Загрузите PDF в этот чат.");
-  if (chat.policyProfile && chat.policyProfile.rulesId === rulesId) return chat.policyProfile;
+  if (audit && chat.auditPreview && chat.auditPreview.rulesId === rulesId) return chat.auditPreview;
+  if (chat.policyProfile && chat.policyProfile.rulesId === rulesId &&
+      (!audit || chat.policyProfile.auditVersion === 2)) return chat.policyProfile;
   const pending = policyJobs.get(chat);
   if (pending && pending.file === file && pending.rulesId === rulesId) {
     const data = await pending.promise;
@@ -96,10 +148,15 @@ async function loadPolicyProfile(chat, audit = false) {
         deletingChats.has(chat.id) || policyJobs.get(chat) !== job) {
       throw new Error("Документы изменились. Откройте карточку ещё раз.");
     }
-    if (data.audit_only) return data;
-    chat.policyProfile = { ...data, rulesId };
+    auditErrors.delete(chat);
+    const card = { ...data, rulesId, auditVersion: 2 };
+    if (data.audit_only) chat.auditPreview = card;
+    else {
+      delete chat.auditPreview;
+      chat.policyProfile = card;
+    }
     void save("policies", chat);
-    return chat.policyProfile;
+    return card;
   })();
   try {
     return await job.promise;
@@ -283,7 +340,7 @@ function policyOverview({ chat, data }) {
 function auditSummary(data) {
   const gaps = data.risks.filter(row => row.label === "Пробел покрытия" && row.citations?.length);
   const notices = {
-    missing_rules: "Сравнение не выполнено. Приложите PDF правил именно той редакции, которая указана в полисе.",
+    missing_rules: "Проверен только полис. Для сравнения нужны подходящие общие правила.",
     non_personal: "Для сравнения нужен заполненный индивидуальный полис.",
     unsupported: "Не удалось определить поддерживаемый вид страхования для сравнения.",
     disabled: "Сравнение с правилами отключено.",
@@ -292,16 +349,23 @@ function auditSummary(data) {
   };
   const notice = data.partial ? "Проверка частичная. Удалось сверить только часть условий." :
     notices[data.audit_status] ?? "Статус проверки неизвестен. Обновите результат.";
-  return { gaps, notice };
+  const checks = data.risks.filter(row => row.label === "Сверка таблицы" && row.citations?.length);
+  return { gaps, checks, notice };
 }
 
 function renderAudit(chat, data, body) {
-  const { gaps, notice } = auditSummary(data);
+  const { gaps, checks, notice } = auditSummary(data);
   const section = create("section", "", "policy-risks");
   section.append(create("h3", gaps.length ? "Возможные пробелы · " + gaps.length : "Результат проверки"),
     create("p", notice));
   if (data.rules_notice) section.append(create("p", data.rules_notice, "policy-muted"));
+  if (data.public_rules?.pdf_url) {
+    const rules = create("button", "Открыть правила · " + data.public_rules.name, "citation-source");
+    rules.addEventListener("click", () => openDocument(chat, data.public_rules));
+    section.append(rules);
+  }
   if (data.audit_status === "missing_rules") {
+    section.append(create("p", "После добавления правил проверка запустится снова. Выбранные фрагменты будут отправлены в GigaChat.", "policy-muted"));
     const attach = create("button", "Приложить PDF правил", "primary");
     attach.type = "button";
     attach.addEventListener("click", () => {
@@ -320,9 +384,35 @@ function renderAudit(chat, data, body) {
   for (const row of data.risks.filter(row => row.label === "Что уточнить")) {
     section.append(policyValue(chat, row, {risk:true}));
   }
+  function group(title, rows, expanded = false) {
+    if (!rows.length) return;
+    const block = create("details", "", "audit-group");
+    block.open = expanded;
+    block.append(create("summary", title + " · " + rows.length));
+    for (const row of rows) {
+      const item = create("article");
+      if (row.label) item.append(create("h4", row.label));
+      item.append(policyValue(chat, {value: row.value ?? row.text, citations: row.citations}));
+      block.append(item);
+    }
+    section.append(block);
+  }
+  group("Сверка таблицы рисков", checks, true);
+  group("Ограничения", data.risks.filter(row => row.citations?.length &&
+    !["Сверка таблицы", "Что уточнить", "Пробел покрытия"].includes(row.label)));
+  group("Явные исключения", data.exclusions ?? []);
+  group("Что покрывает полис", data.fields.filter(row => row.label === "Покрытие" && row.citations?.length));
+  group("Другие условия полиса", data.fields.filter(row => row.label !== "Покрытие" && row.citations?.length));
+  const topics = data.audit_topics ?? [];
+  if (topics.length) {
+    section.append(create("p", "Поиск по темам показывает, где упомянут риск. Само упоминание не гарантирует выплату.", "policy-muted"));
+    group("Поиск по документам", topics.map(row => ({...row,
+      value: row.citations.length ? "" : "Прямого упоминания не нашли. Нужна ручная проверка."})));
+  }
   const retry = create("button", "Проверить заново", "citation-source");
   retry.addEventListener("click", () => {
     delete chat.policyProfile;
+    delete chat.auditPreview;
     displayPolicy(chat, null, true);
   });
   section.append(retry);
@@ -330,7 +420,7 @@ function renderAudit(chat, data, body) {
 }
 
 async function displayPolicy(chat, other = null, audit = false) {
-  if (audit && chat.policyProfile && !chat.policyProfile.audit_status) delete chat.policyProfile;
+
   const dialog = byId("policy-profile");
   const body = byId("profile-body");
   const loading = create("p", "Проверяем условия и ищем ограничения…", "policy-muted");

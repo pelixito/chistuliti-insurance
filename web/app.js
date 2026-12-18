@@ -1016,6 +1016,7 @@ byId("category-form").addEventListener("submit", (event) => {
   chat.file = pendingFile.slice(0, pendingFile.size, "application/pdf");
   chat.fileName = pendingFile.name;
   delete chat.policyProfile;
+  delete chat.auditPreview;
   delete chat.practice;
   delete chat.activeRulesId;
   delete chat.needsRules;
@@ -1028,6 +1029,7 @@ byId("category-form").addEventListener("submit", (event) => {
   void save("policies", chat);
   categoryDialog.close();
   activate(chat);
+  if (connectedMode) void startAudit(chat);
   (connectedMode ? question : activeButton).focus();
 });
 categoryDialog.addEventListener("close", () => { pendingFile = null; });
@@ -1053,10 +1055,12 @@ rulesInput.addEventListener("change", async () => {
       }
       chat.rulesDocuments[id] = { name: file.name, file: file.slice(0, file.size, "application/pdf") };
       delete chat.policyProfile;
+      delete chat.auditPreview;
       chat.activeRulesId = id;
       delete chat.needsRules;
       void save("policies", chat);
       notice = "Приложены правила: " + file.name;
+      void startAudit(chat);
     }
   } catch {
     notice = "Не удалось приложить файл правил. Выберите PDF снова.";
@@ -1188,6 +1192,7 @@ function openDocument(chat, source = {}, quote = "") {
     if (!window.confirm(`Удалить «${filename}» из чата? Переписка сохранится.`)) return;
     if (byId("policy-profile")?.open) byId("policy-profile").close();
     delete chat.policyProfile;
+    delete chat.auditPreview;
     if (rules) {
       delete chat.rulesDocuments[source.document_id];
       if (chat.activeRulesId === source.document_id) delete chat.activeRulesId;
@@ -1197,6 +1202,7 @@ function openDocument(chat, source = {}, quote = "") {
     }
     for (const message of chat.messages ?? []) {
       if (!message.citations) continue;
+      delete message.exclusionSources;
       message.citations = message.citations.filter(({ source: citation }) => rules
         ? citation.document_kind !== "rules" || citation.document_id !== source.document_id
         : citation.document_kind === "rules");
@@ -1206,6 +1212,7 @@ function openDocument(chat, source = {}, quote = "") {
     delete chat.needsRules;
     void save("policies", chat);
     documentDialog.close();
+    if (chat.file && connectedMode) void startAudit(chat);
     if (currentChat?.id === chat.id) {
       rulesFileNotice.hidden = true;
       updateChatHeader();
