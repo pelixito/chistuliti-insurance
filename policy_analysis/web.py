@@ -149,7 +149,7 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             if getattr(self, "extra_cookie", None):
-                self.send_header("Set-Cookie", self.extra_cookie)
+                self.send_header("Set-Cookie", self.extra_cookie + ("; Secure" if getattr(self.server, "public_host", None) else ""))
                 self.extra_cookie = None
             self.end_headers()
             self.wfile.write(data)
@@ -313,7 +313,11 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
             allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
             if port == 80:
                 allowed_hosts.update(("127.0.0.1", "localhost"))
-            if host not in allowed_hosts or self.headers.get("Origin", f"http://{host}") != f"http://{host}":
+            public_host = getattr(self.server, "public_host", None)
+            if public_host:
+                if host != public_host or self.headers.get("Origin") != f"https://{public_host}":
+                    raise RequestError(403, "Откройте сайт по действующей ссылке демонстрации.")
+            elif host not in allowed_hosts or self.headers.get("Origin", f"http://{host}") != f"http://{host}":
                 raise RequestError(403, "Откройте веб-чат по адресу локального сервера.")
             if self.headers.get_content_type() != "application/json":
                 raise RequestError(415, "Ожидается запрос в формате JSON.")

@@ -19,3 +19,5 @@
 - Тесты — `.venv/bin/python -m unittest discover -s tests` и `node --test tests/policy_ui.test.js`.
 - Поиск через ChromaDB — после установки `requirements-search.txt` выполните `python -m policy_analysis.rule_index import-chroma .chroma/public`. Хранилище находится в подкаталоге `chroma-v2` активного индекса.
 - Для ручной проверки есть PDF в `examples/pilot/`. Береги данные в `.data/`, не выводи секреты из `.env`. Исключай из обзора `.venv/`, `.chroma/` и `build/`.
+
+- Временный показ с ноутбука — `.venv/bin/python -m policy_analysis.defense --env /путь/к/.env`. Нужен cloudflared в PATH или .data/defense/cloudflared. Отдельная база и текущий URL лежат в .data/defense/. Проверяй ссылку извне перед показом, после перезапуска адрес меняется.

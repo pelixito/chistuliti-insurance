@@ -45,13 +45,15 @@ class WorkspaceTests(unittest.TestCase):
         self.cookie_a, self.context_a = self.register("account-a")
         self.cookie_b, self.context_b = self.register("account-b")
 
-    def request(self, path, body=None, cookie="", context=""):
+    def request(self, path, body=None, cookie="", context="", *, public_host=None, origin=None):
         payload = b"" if body is None else json.dumps(body).encode()
         method = "GET" if body is None else "POST"
-        headers = [f"{method} {path} HTTP/1.0", "Host: localhost:8765", "Content-Type: application/json",
+        headers = [f"{method} {path} HTTP/1.0", f"Host: {public_host or 'localhost:8765'}", "Content-Type: application/json",
                    f"Content-Length: {len(payload)}", f"Cookie: {cookie}", f"X-Workspace-Session: {context}"]
+        if origin:
+            headers.append("Origin: " + origin)
         connection = Connection(("\r\n".join(headers) + "\r\n\r\n").encode() + payload)
-        self.handler(connection, ("127.0.0.1", 0), SimpleNamespace(server_port=8765))
+        self.handler(connection, ("127.0.0.1", 0), SimpleNamespace(server_port=8765, public_host=public_host))
         response, _, content = connection.output.getvalue().partition(b"\r\n\r\n")
         return int(response.split()[1]), response.decode().splitlines(), json.loads(content)
 
@@ -117,6 +119,16 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual([job.result() for job in jobs], [200, 200])
         with patch("policy_analysis.web.analyze", return_value={"status": "ok"}):
             self.assertEqual(request(), 200)
+
+    def test_tunnel_requires_https_origin_and_sets_secure_cookie(self):
+        data = {"login": "guest-tunnel", "password": "test-me-only"}
+        for origin in (None, "http://demo.example", "https://other.example"):
+            status, _, _ = self.request("/api/register", data, public_host="demo.example", origin=origin)
+            self.assertEqual(status, 403)
+        status, headers, _ = self.request("/api/register", data, public_host="demo.example",
+                                          origin="https://demo.example")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(h.startswith("Set-Cookie:") and "; Secure" in h for h in headers))
 
     def test_preview_does_not_consume_analysis_limit(self):
         page = SimpleNamespace(text="Полис КАСКО")

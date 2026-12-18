@@ -604,7 +604,7 @@ function renderChat() {
   window.refreshProfile?.();
   privacyText.textContent = general ? "Вопрос отправляется в GigaChat." : canSend
     ? "Описание события, уточнения и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
-    : "Файлы сохраняются в вашем аккаунте на локальном сервере.";
+    : "Файлы сохраняются в вашем аккаунте на сервере.";
 }
 
 function encodePdf(file) {
