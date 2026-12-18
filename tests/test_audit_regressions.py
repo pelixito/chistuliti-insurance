@@ -40,7 +40,7 @@ class WorkspaceTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         with patch("policy_analysis.web.ThreadingHTTPServer", side_effect=lambda address, handler: handler):
-            self.handler = make_server(database_path=Path(directory) / "workspace.sqlite")
+            self.handler = make_server(database_path=Path(directory) / "workspace.sqlite", model_factory=lambda: object())
         self.enterContext(patch.object(self.handler, "log_message"))
         self.cookie_a, self.context_a = self.register("account-a")
         self.cookie_b, self.context_b = self.register("account-b")
@@ -92,9 +92,33 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(send({**policy, "version": 2, "remove": True})[0], 200)
         self.assertEqual(send({**policy, "version": 2})[0], 409)
 
+    def test_chat_list_distinguishes_manual_title_from_old_placeholder(self):
+        for uid, extra in (("manual", {"autoName": False}), ("old", {})):
+            entry = {**self.chat(), "id": uid, "name": "Новый чат", "fileName": "car.pdf", **extra}
+            self.assertEqual(self.request("/api/workspace", {"kind": "policies", "entry": entry},
+                                          self.cookie_a, self.context_a)[0], 200)
+        summaries = self.request("/api/workspace", cookie=self.cookie_a, context=self.context_a)[2]["policies"]
+        self.assertEqual({row["id"]: row["autoName"] for row in summaries}, {"manual": False, "old": None})
+
     def test_analysis_requires_session_and_rejects_stale_context(self):
         self.assertEqual(self.request("/api/analyze", {"facts": "Что такое КАСКО?"})[0], 401)
         self.assertEqual(self.request("/api/analyze", {"facts": "Что такое КАСКО?"}, self.cookie_b, self.context_a)[0], 409)
+
+    def test_scoped_scenario_contract_on_analysis_route(self):
+        payload = {"mode": "scenario_set", "scenario_kind": "excluded", "previous_scenarios": []}
+        policy = policy_with_pages("1. Ущерб от гонок не покрывается.")
+        example = "Машина повреждена во время гонки. Это исключение из покрытия."
+        with (patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy),
+              patch("policy_analysis.document_questions._question_draft", return_value={
+                  "excluded": [{"text": example, "index": 0}]}),
+              patch("policy_analysis.document_questions.verify_model_answer", return_value=True)):
+            status, _, answer = self.request("/api/analyze", payload, self.cookie_a, self.context_a)
+            invalid_status, _, _ = self.request("/api/analyze", {**payload, "scenario_kind": "unknown"},
+                                                self.cookie_a, self.context_a)
+        self.assertEqual(status, 200)
+        self.assertEqual(answer["scenario_examples"], [example])
+        self.assertEqual(answer["citations"][0]["source"]["page"], 1)
+        self.assertEqual(invalid_status, 400)
 
     def test_invalid_attachment_type_is_rejected(self):
         entry = self.chat()

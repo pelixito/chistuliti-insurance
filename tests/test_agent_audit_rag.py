@@ -223,6 +223,7 @@ class CoverageGapTests(unittest.TestCase):
         ):
             card = analyze({"mode": "profile"}, lambda: model)
 
+        self.assertEqual(card["audit_status"], "paired")
         row, = card["risks"]
         self.assertEqual(row["label"], "Пробел покрытия")
         self.assertEqual(row["value"], f"{self.consequence} {self.action}")

@@ -676,6 +676,7 @@ def profile(policy, rules, model, *, audit_enabled=True):
     suggestions = list(_document_hints(policy, rules, sources, fragments, product_notice))
     hints = _rows(suggestions, ("Что уточнить",), sources, fragments)
     gaps = []
+    incomplete_audit = False
     if audit:
         # If a signposted override fell outside the context budget, the comparison is incomplete.
         policy_passages = {fragment.text for index, fragment in fragments.items() if sources[index][1] == "policy"}
@@ -687,6 +688,8 @@ def profile(policy, rules, model, *, audit_enabled=True):
                 gaps = kasko_card_gaps(policy, rules, gaps)
                 if schedule:
                     gaps.extend(schedule_gaps(schedule, policy, rules))
+        else:
+            incomplete_audit = True
     if product in ("kasko", "dms", "osago"):
         for gap in explicit_policy_gaps(policy):
             if not any(gap["citations"][0]["quote"] in c["quote"] for row in gaps for c in row["citations"]):
@@ -734,6 +737,7 @@ def profile(policy, rules, model, *, audit_enabled=True):
         return missing
     return {
         "status": "ok",
+        **({"partial": True, "rules_notice": "Не все особые условия удалось сопоставить с правилами."} if incomplete_audit else {}),
         "fields": [row for key, row in field_rows.items() if key in approved],
         "risks": [row for key, row in risk_rows.items() if key in approved],
     }

@@ -88,6 +88,7 @@ class Storage:
                 """SELECT kind, json_object('id', id, 'name', json_extract(data, '$.name'),
                                             'category', json_extract(data, '$.category'),
                                             'fileName', json_extract(data, '$.fileName'),
+                                            'autoName', json_extract(data, '$.autoName'),
                                             'icon', json_extract(data, '$.icon')), version
                    FROM entries WHERE user_id = ?""", (user_id,),
             ).fetchall()
