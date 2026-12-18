@@ -53,6 +53,9 @@ def search_rules(payload, directory):
     insurance_type = payload.get("insurance_type")
     insurer = payload.get("insurer")
     document_kind = payload.get("document_kind", "rules")
+    edition = payload.get("edition")
+    registry_ids = payload.get("registry_ids")
+    document_ids = payload.get("document_ids")
     if not isinstance(query, str) or not query.strip() or len(query) > 400:
         raise RequestError(400, "Введите запрос длиной до 400 символов.")
     if not any(char.isalnum() for char in query):
@@ -63,10 +66,19 @@ def search_rules(payload, directory):
         raise RequestError(400, "Введите название страховщика длиной до 200 символов.")
     if document_kind not in ("rules", "tariffs"):
         raise RequestError(400, "Выберите правила или тарифы.")
+    if edition is not None and (not isinstance(edition, str) or not edition.strip() or len(edition) > 80):
+        raise RequestError(400, "Укажите редакцию правил длиной до 80 символов.")
+    for ids in (registry_ids, document_ids):
+        if ids is not None and (not isinstance(ids, list) or len(ids) > 100 or any(
+            not isinstance(item, str) or not item or len(item) > 200 for item in ids
+        )):
+            raise RequestError(400, "Фильтр документов принимает список идентификаторов.")
     try:
         return semantic_search(
             directory, query.strip(), insurance_type=insurance_type, document_kind=document_kind,
             insurer=(insurer.strip() or None) if insurer is not None else None,
+            edition=edition.strip() if edition is not None else None,
+            registry_ids=registry_ids, document_ids=document_ids,
         )
     except (OSError, ValueError) as error:
         raise RequestError(503, "Поиск недоступен. Пересоберите локальный индекс правил.") from error
