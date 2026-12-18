@@ -3,13 +3,13 @@ import json
 import unittest
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from pypdf import PdfReader
 
 from policy_analysis.analysis import RequestError
-from policy_analysis.contracts import contract_request, parse_review
+from policy_analysis.contracts import _font_path, contract_request, parse_review
 
 
 class ContractTests(unittest.TestCase):
@@ -37,6 +37,15 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(expected.get("align", "left"), actual["align"])
             for key, value in expected["runs"][0].items():
                 self.assertEqual(value, actual["runs"][0][key])
+
+    @patch("policy_analysis.contracts.os", SimpleNamespace(name="posix"))
+    def test_linux_font_directories(self):
+        for available in ({"liberation2", "liberation"}, {"liberation"}):
+            with self.subTest(available=available), patch("pathlib.Path.is_file", autospec=True,
+                    side_effect=lambda path: path.parent.name in available):
+                font = _font_path("Arial", 2)
+                self.assertEqual(font.parent.name, "liberation2" if "liberation2" in available else "liberation")
+                self.assertEqual(font.name, "LiberationSans-Italic.ttf")
 
     def test_pdf_a4_multiple_pages(self):
         self.blocks *= 35

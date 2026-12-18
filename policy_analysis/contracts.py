@@ -231,7 +231,9 @@ def _font_path(family=None, style=0):
         return path
     kind = ("Serif", "Sans", "Serif", "Mono")[FONTS.index(family)]
     variant = ("Regular", "Bold", "Italic", "BoldItalic")[style]
-    return linux / "liberation2" / f"Liberation{kind}-{variant}.ttf"
+    filename = f"Liberation{kind}-{variant}.ttf"
+    preferred = linux / "liberation2" / filename
+    return preferred if preferred.is_file() else linux / "liberation" / filename
 
 
 def _registered_font(key, family=None, style=0):

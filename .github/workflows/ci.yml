@@ -49,6 +49,11 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install fonts for PDF export
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core
+
       - name: Check site startup
         run: |
           python -m pip install uv
