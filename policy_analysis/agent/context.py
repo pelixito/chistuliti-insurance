@@ -34,9 +34,55 @@ _DAMAGE = re.compile(
 )
 
 
+_VEHICLE = r"(?:машин[ауые]|автомобил[ьяею]|авто|тс)"
+_THEFT = r"(?:угнали|угнал[аи]?|украл[аи]?|похитил[аи]?|похищен[аоы]?|угнан[аоы]?)"
+_VEHICLE_THEFT = re.compile(
+    rf"\b(?:{_VEHICLE}\s+(?:(?:был[ао]?|ночью)\s+)?{_THEFT}|"
+    rf"{_THEFT}\s+(?:(?:мо[йюёе]|наш[уе]?)\s+)?{_VEHICLE}|(?:угон|хищение|кража)\s+{_VEHICLE})\b"
+)
+_NO_CRASH = re.compile(r"\b(?:дтп(?: и дополнительных опций)? (?:нет|не было)|без дтп|не было дтп)\b")
+_UNCERTAIN = re.compile(r"\?|\b(?:ли|если|либо|или|наверное|неизвестно|неясно|кажется|может|не|нет|без)\b")
+
+
+def schedule_event(facts: str) -> str | None:
+    """Выбирает тему сравнения только по однозначному рассказу пользователя."""
+    text = user_statements(facts).casefold()
+    text = _NO_CRASH.sub("", text)
+    text = re.sub(r"\b(?:дополнительных опций нет|без дополнительных опций)\b", "", text)
+    if _DOUBT.search(text) or _UNCERTAIN.search(text):
+        return None
+    if any(event_is_stated(e, text) for e in ("hail", "fire", "flood", "animal", "fallen_tree")):
+        return None
+    events = set()
+    for sentence in re.split(r"[.!;\n]", text):
+        contents = re.search(r"\b(?:из|от|у)\s+(?:\w+\s+){0,3}" + _VEHICLE + r"\b", sentence)
+        if _VEHICLE_THEFT.search(sentence) and not contents:
+            events.add("theft")
+        if _DAMAGE.search(sentence):
+            if re.search(r"\bопасн\w* гидрометеорологическ\w* явлени\w*", sentence):
+                events.add("weather")
+            if (re.search(r"\bтреть\w* лиц\w*", sentence)
+                    and re.search(r"\b(?:умышленно|намеренно|специально)\b", sentence)):
+                events.add("vandalism")
+        if (re.search(r"\b(?:вне|за пределами) дорог\w*", sentence)
+                and re.search(r"\b(?:столкн|врезал|наезд|въехал\w* в)", sentence)):
+            events.add("offroad")
+    if len(events) != 1:
+        return None
+    event = events.pop()
+    if any(event != kind and event_is_stated(label, text)
+           for kind, label in (("theft", "theft"), ("vandalism", "vandalism"), ("offroad", "accident"))):
+        return None
+    return event
+
+
 def incident_reported(event_id, facts):
     """Консервативный фильтр перед оценкой модели, без текста вопросов агента."""
     statements = user_statements(facts)
+    if event_id == "vandalism" and schedule_event(statements) == "vandalism":
+        return True
+    if event_id == "theft" and re.search(r"\bпохитил\w*", statements, re.I):
+        return schedule_event(statements) == "theft"
     if not event_is_stated(event_id, statements):
         return False
     for sentence in re.split(r"[.!?\n]+", statements):

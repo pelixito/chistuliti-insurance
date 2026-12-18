@@ -11,7 +11,7 @@ from .models import ClauseFragment, Policy, SourceReference
 _EVENTS = {
     "hail": re.compile(r"\bград(?:а|ом|у|е|ин\w*)?\b", re.IGNORECASE),
     "wear": re.compile(r"\bизнос\w*", re.IGNORECASE),
-    "theft": re.compile(r"\b(?:угон|угна|украл|хищ|похищ|краж)\w*", re.IGNORECASE),
+    "theft": re.compile(r"\b(?:угон|угна|украл|хищ|похищ|похитил|краж)\w*", re.IGNORECASE),
     "accident": re.compile(
         r"\b(?:дтп|дорожно[-\s]транспортн\w+\s+происшеств\w*|авари(?:я|и|ю|ей|й)"
         r"|столкновени\w*|столкнул\w*|врезал\w*|въехал\w*\s+в)\b", re.I,
@@ -64,6 +64,7 @@ _MONEY = {
 
 
 _EVENT_NEGATION = re.compile(r"\b(?:не(?:\s+было)?|без|возможно|вероятно)\s+$", re.IGNORECASE)
+_ABSENT_EVENT = re.compile(r"^\s+(?:и\s+дополнительных\s+опций\s+)?(?:нет|не\s+было|не\s+произошло)\b", re.I)
 
 
 def user_statements(facts):
@@ -75,6 +76,8 @@ def event_is_stated(event_id, facts):
     pattern = _EVENTS.get(event_id)
     return bool(pattern and any(
         not _EVENT_NEGATION.search(facts[max(0, match.start() - 24):match.start()])
+        and not _ABSENT_EVENT.match(facts[match.end():])
+        and not re.match(r"\s+ли\b", facts[match.end():], re.I)
         for match in pattern.finditer(facts)
     ))
 
