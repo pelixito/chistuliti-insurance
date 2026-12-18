@@ -15,4 +15,5 @@
 
 - Запуск — `.venv/bin/python -m policy_analysis.web` → http://127.0.0.1:8765/workspace.html
 - Тесты — `.venv/bin/python -m unittest discover -s tests` и `node --test tests/policy_ui.test.js`.
+- Поиск через ChromaDB — после установки `requirements-search.txt` выполните `python -m policy_analysis.rule_index import-chroma .chroma/public`. Хранилище находится в подкаталоге `chroma-v2` активного индекса.
 - Для ручной проверки есть PDF в `examples/pilot/`. Береги данные в `.data/`, не выводи секреты из `.env`. Исключай из обзора `.venv/`, `.chroma/` и `build/`.

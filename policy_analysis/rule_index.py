@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 import os
 import re
 from contextlib import contextmanager
@@ -13,7 +14,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import sleep
 
-from . import semantic_features
+from . import chroma_index, semantic_features
 from .registry import load_document, load_registry, normalize_insurer
 from .semantic_features import embed
 
@@ -21,6 +22,7 @@ _INDEX_VERSION = 2
 _VECTOR = Struct("<512f")
 _SNAPSHOT_FILE = "active-corpus.json"
 _EMBEDDING_FINGERPRINT = sha256(getsource(semantic_features).encode("utf-8")).hexdigest()
+LOG = logging.getLogger("policy_analysis.rule_index")
 
 
 @contextmanager
@@ -126,62 +128,105 @@ def _tokens(text):
     return re.findall(r"[^\W_]+", text.casefold().replace("ё", "е"))
 
 
-def semantic_search(
-    directory: Path, query: str, *, limit: int = 5,
-    insurance_type: str | None = None, registry_ids: list[str] | None = None,
-    document_kind: str | None = None, insurer: str | None = None,
-) -> list[dict]:
-    """Вернуть дословные фрагменты и метаданные наиболее близких результатов."""
-    if not re.search(r"[^\W_]", query) or limit < 1:
-        raise ValueError("Нужен текст запроса и положительный лимит.")
-    if registry_ids is not None and not registry_ids:
-        return []
+def _read_snapshot(directory: Path) -> dict:
     try:
         snapshot = json.loads((directory / _SNAPSHOT_FILE).read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise ValueError("Индекс не найден. Сначала выполните команду build.") from error
+    if not isinstance(snapshot, dict):
+        raise ValueError("Повреждён снимок индекса. Пересоберите индекс командой build.")
     if snapshot.get("embedding_fingerprint") != _EMBEDDING_FINGERPRINT:
         raise ValueError("Векторизация изменилась. Пересоберите индекс командой build.")
     collection = snapshot.get("collection", "")
     if not isinstance(collection, str) or not re.fullmatch(r"insurance-v2-[0-9a-f]{24}", collection):
         raise ValueError("Формат индекса изменился. Пересоберите индекс командой build.")
+    if type(snapshot.get("fragments")) is not int or snapshot["fragments"] < 1:
+        raise ValueError("Повреждён снимок индекса. Пересоберите индекс командой build.")
+    return snapshot
+
+
+def _jsonl_records(directory, snapshot):
+    with (directory / (snapshot["collection"] + ".jsonl")).open(encoding="utf-8") as file:
+        for line in file:
+            passage, source, packed = json.loads(line)
+            yield passage, source, _VECTOR.unpack(bytes.fromhex(packed))
+
+
+def import_chroma(directory: Path) -> dict:
+    snapshot = _read_snapshot(directory)
+    collection = chroma_index.import_records(directory, snapshot, _jsonl_records(directory, snapshot))
+    return {"backend": "ChromaDB", "collection": collection, "fragments": snapshot["fragments"]}
+
+
+def _matches_filters(source, filters):
+    for key, expected in filters.items():
+        value = normalize_insurer(source["insurer"]) if key == "insurer_key" else source.get(key)
+        if isinstance(expected, tuple):
+            if value not in expected:
+                return False
+        elif value != expected:
+            return False
+    return True
+
+
+def semantic_search(
+    directory: Path, query: str, *, limit: int = 5,
+    insurance_type: str | None = None, registry_ids: list[str] | None = None,
+    document_kind: str | None = None, insurer: str | None = None,
+    document_ids: list[str] | None = None, edition: str | None = None,
+) -> list[dict]:
+    """Вернуть дословные фрагменты и метаданные наиболее близких результатов."""
+    if not re.search(r"[^\W_]", query) or limit < 1:
+        raise ValueError("Нужен текст запроса и положительный лимит.")
+    if (registry_ids is not None and not registry_ids) or (document_ids is not None and not document_ids):
+        return []
+    snapshot = _read_snapshot(directory)
     clause = _CLAUSE_QUERY.search(query)
+    clause_number = clause[1] if clause else None
     words = _tokens(_CLAUSE_QUERY.sub(" ", query))
     terms = {word for word in words if len(word) >= 3 and word not in _STOP_WORDS}
     phrase = " " + " ".join(words) + " " if len(words) >= 2 and terms else None
     query_vector = embed(query)
-    registry_filter = set(registry_ids) if registry_ids is not None else None
-    insurer_filter = normalize_insurer(insurer) if insurer is not None else None
+    filters = {key: value for key, value in {
+        "insurance_type": insurance_type,
+        "kind": document_kind,
+        "insurer_key": normalize_insurer(insurer) if insurer is not None else None,
+        "registry_id": tuple(registry_ids) if registry_ids is not None else None,
+        "document_id": tuple(document_ids) if document_ids is not None else None,
+        "edition": edition,
+    }.items() if value is not None}
+    try:
+        records = chroma_index.candidates(
+            directory, snapshot, filters, query_vector, limit, clause_number,
+            exact_only=clause is not None and not words,
+        )
+    except chroma_index.ChromaUnavailable as error:
+        LOG.warning("ChromaDB недоступна, поиск через JSONL v2: %s", error)
+        records = None
+    if records is None:
+        LOG.info("Поиск по правилам: JSONL v2")
+        records = _jsonl_records(directory, snapshot)
+    else:
+        LOG.info("Поиск по правилам: ChromaDB")
 
     def candidates():
-        with (directory / (collection + ".jsonl")).open(encoding="utf-8") as file:
-            for line in file:
-                passage, source, packed = json.loads(line)
-                if insurance_type is not None and source["insurance_type"] != insurance_type:
-                    continue
-                if insurer_filter is not None and normalize_insurer(source["insurer"]) != insurer_filter:
-                    continue
-                if document_kind is not None and source["kind"] != document_kind:
-                    continue
-                if registry_filter is not None and source["registry_id"] not in registry_filter:
-                    continue
-                # Оцениваем и фрагменты с низкой векторной близостью: номер может
-                # находиться только в метаданных продолжения пункта на другой странице.
-                same_clause = clause and source.get("clause_number") == clause[1]
-                if clause and not words and not same_clause:
-                    continue
-                vector = _VECTOR.unpack(bytes.fromhex(packed))
-                similarity = sum(left * right for left, right in zip(query_vector, vector))
-                tokens = _tokens(passage)
-                overlap = len(terms.intersection(tokens)) / len(terms) if terms else 0.0
-                exact = phrase and phrase in " " + " ".join(tokens) + " "
-                if not same_clause and similarity < 0.12 and overlap < 0.5:
-                    continue
-                score = 0.5 * similarity + 0.3 * overlap + (0.2 if exact else 0.0)
-                if same_clause:
-                    score = 0.55 + 0.45 * score
-                yield {"text": passage, "source": {"clause_number": None, "source_url": None, **source},
-                       "distance": max(0.0, 1 - score)}
+        for passage, source, vector in records:
+            if not _matches_filters(source, filters):
+                continue
+            same_clause = clause is not None and source.get("clause_number") == clause_number
+            if clause and not words and not same_clause:
+                continue
+            similarity = float(sum(left * right for left, right in zip(query_vector, vector)))
+            tokens = _tokens(passage)
+            overlap = len(terms.intersection(tokens)) / len(terms) if terms else 0.0
+            exact = phrase and phrase in " " + " ".join(tokens) + " "
+            if not same_clause and similarity < 0.12 and overlap < 0.5:
+                continue
+            score = 0.5 * similarity + 0.3 * overlap + (0.2 if exact else 0.0)
+            if same_clause:
+                score = 0.55 + 0.45 * score
+            yield {"text": passage, "source": {"clause_number": None, "source_url": None, **source},
+                   "distance": max(0.0, 1 - score)}
 
     return nsmallest(limit, candidates(), key=lambda item: item["distance"])
 
@@ -193,6 +238,9 @@ def main() -> None:
     build.add_argument("registry", type=Path)
     build.add_argument("directory", type=Path)
     build.add_argument("--documents-root", type=Path, help="Локальная копия ветки document-examples.")
+    build.add_argument("--chroma", action="store_true", help="Импортировать готовый JSONL в ChromaDB.")
+    import_command = commands.add_parser("import-chroma")
+    import_command.add_argument("directory", type=Path)
     search = commands.add_parser("search")
     search.add_argument("directory", type=Path)
     search.add_argument("query")
@@ -201,15 +249,25 @@ def main() -> None:
     search.add_argument("--insurer", help="Название страховщика из реестра.")
     search.add_argument("--document-kind", choices=("policy", "rules", "tariffs"))
     search.add_argument("--registry-id", action="append")
+    search.add_argument("--document-id", action="append")
+    search.add_argument("--edition")
+    search.add_argument("--show-backend", action="store_true", help="Показать движок поиска в stderr.")
     args = parser.parse_args()
     try:
         if args.command == "build":
             result = build_index(args.registry, args.directory, documents_root=args.documents_root)
+            if args.chroma:
+                result["chroma"] = import_chroma(args.directory)
+        elif args.command == "import-chroma":
+            result = import_chroma(args.directory)
         else:
+            if args.show_backend:
+                logging.basicConfig(level=logging.INFO, format="%(message)s")
             result = semantic_search(
                 args.directory, args.query, limit=args.limit,
                 insurance_type=args.insurance_type, registry_ids=args.registry_id,
                 insurer=args.insurer, document_kind=args.document_kind,
+                document_ids=args.document_id, edition=args.edition,
             )
     except (OSError, ValueError) as error:
         parser.exit(1, f"Ошибка: {error}\n")

@@ -89,3 +89,26 @@ JSON `{"query":"угон автомобиля","insurance_type":"kasko","insurer
 Результаты включают метаданные `source.insurer`, `source.insurance_type`,
 `source.edition`, `source.pdf_url`, `source.page`, `source.clause_number`
 и исходный текст `text`. Приватные полисы из этой выдачи исключаются.
+
+### Поиск через ChromaDB
+
+Установите зависимости поиска и импортируйте уже собранный JSONL v2.
+Повторная загрузка PDF для импорта не нужна.
+
+~~~powershell
+python -m pip install -r requirements-search.txt
+python -m policy_analysis.rule_index import-chroma .chroma/public
+python -m policy_analysis.rule_index search .chroma/public "п. 2.1" --insurance-type kasko --insurer "Ингосстрах" --edition 2025-05-13 --show-backend
+python -m policy_analysis.web --rules-index .chroma/public
+~~~
+
+`build --chroma` собирает JSONL и импортирует его за один запуск.
+ChromaDB хранит отдельную коллекцию для каждого снимка в подкаталоге `chroma-v2`.
+Сайт и командный поиск используют готовую коллекцию активного снимка.
+Если коллекция недоступна, поиск выполняется по JSONL v2.
+`--show-backend` печатает использованный движок в stderr.
+
+В API доступны фильтры `edition`, `registry_ids` и `document_ids`.
+Два последних принимают массивы идентификаторов записей реестра и SHA-256 PDF.
+В консоли им соответствуют `--edition`, повторяемые `--registry-id` и `--document-id`.
+Поиск по номеру пункта учитывает полное совпадение номера и сохраняет страницы продолжений.
