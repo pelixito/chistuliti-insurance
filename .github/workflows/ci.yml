@@ -38,6 +38,12 @@ jobs:
           node-version: '24'
           package-manager-cache: false
 
+      - name: Validate OpenSpec
+        if: hashFiles('openspec/specs/*/spec.md', 'openspec/changes/*/proposal.md') != ''
+        env:
+          OPENSPEC_TELEMETRY: '0'
+        run: npx --yes @fission-ai/openspec@2.2.0 validate --all --strict --no-interactive
+
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
@@ -60,6 +66,11 @@ jobs:
           node --check web/citation.js
           node --test tests/*.test.js
           (source .venv/bin/activate && cd /tmp && python -c "from policy_analysis.web import WEB_ROOT; from policy_analysis.paths import GIGACHAT_CA_PATH; assert (WEB_ROOT / 'index.html').is_file() and GIGACHAT_CA_PATH.is_file()")
+      - name: Check ChromaDB search
+        env:
+          ANONYMIZED_TELEMETRY: 'False'
+        run: uv run --locked --no-sync --with-requirements requirements-search.txt python -m unittest discover -s tests -p test_chroma_index.py -v
+
       - name: Audit dependencies
         run: |
           uv audit --locked
