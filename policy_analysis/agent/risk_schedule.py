@@ -125,6 +125,32 @@ def schedule_gaps(schedule, policy, rules):
                    "citations": _evidence(schedule, option, policy, rules)}
 
 
+def partial_table(schedule, policy, rules, *, audit):
+    """Только проверяемые ячейки таблицы, без использования текста ответа модели."""
+    for f in schedule_sources(schedule):
+        doc = policy if f in (schedule.header, schedule.selection, schedule.end) else rules
+        page = f.source.page_number
+        if (f.source.document_id != doc.document_id or not 1 <= page <= len(doc.pages)
+                or f.text not in doc.pages[page - 1].text):
+            return None
+    selected = schedule.selected
+    field = {"label": "Покрытие", "value": f"В таблице выбран п. {selected.number} «{selected.title}».",
+             "citations": _evidence(schedule, selected, policy, rules)}
+    rows = []
+    if audit:
+        for option in schedule.alternatives:
+            if _distinct(schedule, option):
+                rows.append({"label": "Сверка таблицы",
+                             "value": f"«{option.title}» (п. {option.number} правил) "
+                                      "не указан как отдельный риск в таблице полиса.",
+                             "citations": _evidence(schedule, option, policy, rules)})
+    return {"status": "ok", "partial": True, "model_status": "invalid_format",
+            "fields": [field], "risks": rows,
+            "rules_notice": "Частичная карточка. Модель не вернула данные в нужном формате. "
+                            "Программа прочитала таблицу напрямую. Для оценки выплаты "
+                            "нужно проверить условия и дополнения к полису."}
+
+
 _TOPICS = {
     "theft": r"(?:хищение|угон) (?:тс|автомобиля|транспортного средства)",
     "weather": r"(?:природные (?:и техногенные )?факторы|стихийные бедствия)",

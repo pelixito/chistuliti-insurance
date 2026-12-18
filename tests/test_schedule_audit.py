@@ -14,6 +14,25 @@ class AuditTest(unittest.TestCase):
         self.rules = doc(*OPTIONS, key="b")
 
     @patch("policy_analysis.profile.product_scope", return_value=("kasko", None))
+    def test_partial_table_is_literal_and_marked(self, scope):
+        from dataclasses import replace
+        model = SimpleNamespace(invoke=lambda _: SimpleNamespace(content="Ответ модели недоступен."))
+        for mode in (False, True):
+            card = profile(self.policy, self.rules, model, audit_enabled=mode)
+            self.assertTrue(card["partial"])
+            self.assertEqual(card["model_status"], "invalid_format")
+            self.assertIn("Частичная", card["rules_notice"])
+            self.assertEqual(len(card["fields"]), 1)
+            self.assertIn("7.3.8", card["fields"][0]["value"])
+            self.assertEqual(len(card["risks"]), int(mode))
+            if mode:
+                self.assertEqual(card["risks"][0]["label"], "Сверка таблицы")
+                self.assertIn("Хищение ТС", card["risks"][0]["value"])
+        broken = replace(self.rules, pages=())
+        self.assertEqual(profile(self.policy, broken, model)["status"], "error")
+        self.assertEqual(profile(self.policy, None, model)["status"], "error")
+
+    @patch("policy_analysis.profile.product_scope", return_value=("kasko", None))
     def test_equal_input_and_review(self, scope):
         inputs = []
         for audit, accept in [(False, True), (True, False), (True, True)]:

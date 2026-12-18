@@ -306,7 +306,8 @@ def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
             required, edition = rule_reference(policy)
             link = lookup_link(policy)
             if link and rules and not rules.source_url:
-                card["rules_notice"] = f"Для анализа использованы правила {rules.source}."
+                notice = f"Для анализа использованы правила {rules.source}."
+                card["rules_notice"] = " ".join(filter(None, (card.get("rules_notice"), notice)))
             elif link and not rules:
                 card["rules_notice"] = (
                     f"Правила не подтверждены. Приложите проверенную копию {link.name} с текстовым слоем."

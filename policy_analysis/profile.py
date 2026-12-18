@@ -12,7 +12,7 @@ from .agent.rag import ranked_rule_fragments
 from .agent.rule_pack import known_rules_copy
 from .agent.response_json import response_object
 from .agent.review import verify_profile_rows
-from .agent.risk_schedule import risk_schedule, schedule_gaps, schedule_sources
+from .agent.risk_schedule import partial_table, risk_schedule, schedule_gaps, schedule_sources
 from .document_questions import _citations, _ranked_fragments
 from .public_rules import known_rules_pdf
 from .registry import _COMPANY_HEADER, _RULES_REFERENCE
@@ -663,6 +663,8 @@ def profile(policy, rules, model, *, audit_enabled=True):
                    + GUIDANCE.get(product, "") + (_MEDICAL_SOURCES if product == "dms" else ""))
     draft = _card_draft(model, instruction, payload, review_indices)
     if draft is None:
+        if schedule and (table_card := partial_table(schedule, policy, rules, audit=audit)):
+            return table_card
         return {**missing, "status": "error", "retryable": True,
                 "message": "Модель не вернула карточку в нужном формате. Повторите проверку."}
     proposed = expand_sources(draft.get("fields"), references)
