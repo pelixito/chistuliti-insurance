@@ -9,15 +9,16 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from time import monotonic
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from http.cookies import SimpleCookie
 
-from policy_analysis.contracts import contract_request
+from policy_analysis.privacy_review import PDFReviewRequired, review_request
 from policy_analysis.storage import Storage, WorkspaceConflict
 
 from dotenv import load_dotenv
 
-from policy_analysis.agent.gigachat import create_model
+from policy_analysis.agent.gigachat import PrivateModel, create_model
 from policy_analysis.analysis import MAX_PDF_BYTES, MODEL_TIMEOUT, RequestError, analyze, read_uploaded_policy
 from policy_analysis.paths import GIGACHAT_CA_PATH, RESOURCE_ROOT, STATE_ROOT
 from policy_analysis.rule_index import semantic_search
@@ -27,7 +28,7 @@ WEB_ROOT = RESOURCE_ROOT / "web"
 MAX_REQUEST_BYTES = 8 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
 RULES_INDEX = STATE_ROOT / ".chroma" / "public"
 STATIC_PATHS = frozenset({
-    "/contracts.html", "/contracts.css", "/contracts.js",
+    "/privacy.js", "/privacy.css",
     "/profile.css", "/report.css", "/report.js", "/profile.js", "/citation.js",
     "/index.html", "/workspace.html", "/draft.html",
     "/styles.css", "/home.css", "/app.js", "/home.js", "/rules.js", "/theme.js",
@@ -76,6 +77,7 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
     login_lock = Lock()
     login_attempts = []
     analysis_attempts = []
+    preview_attempts = []
 
     class Handler(SimpleHTTPRequestHandler):
         timeout = 15
@@ -184,7 +186,7 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                 except sqlite3.Error:
                     self.send_json(503, {"message": "Хранилище временно недоступно."})
                 return
-            if self.path not in ("/api/contracts", "/api/analyze", "/api/search-rules", "/api/page-text"):
+            if self.path not in ("/api/privacy", "/api/privacy/save", "/api/analyze", "/api/search-rules", "/api/page-text"):
                 self.send_error(404)
                 return
             searching = self.path == "/api/search-rules"
@@ -197,19 +199,20 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                     user = self.require_session()
                     with login_lock:
                         now = monotonic()
-                        analysis_attempts[:] = [(uid, time) for uid, time in analysis_attempts if time > now - 60]
-                        if len(analysis_attempts) >= 24 or sum(uid == user[0] for uid, _ in analysis_attempts) >= 12:
+                        attempts = preview_attempts if self.path == "/api/privacy" else analysis_attempts
+                        attempts[:] = [(uid, time) for uid, time in attempts if time > now - 60]
+                        if len(attempts) >= 24 or sum(uid == user[0] for uid, _ in attempts) >= 12:
                             raise RequestError(429, "Слишком много запросов анализа. Повторите через минуту.")
-                        analysis_attempts.append((user[0], now))
+                        attempts.append((user[0], now))
                     if not analysis_slots.acquire(blocking=False):
                         raise RequestError(429, "Сервер уже выполняет проверки. Повторите чуть позже.")
                     try:
                         payload = self.read_request()
-                        if self.path == "/api/contracts":
-                            factory = model_factory
-                            if model_factory is web_model:
-                                factory = lambda: web_model(timeout=60)
-                            self.send_json(200, contract_request(payload, factory))
+                        if self.path in ("/api/privacy", "/api/privacy/save"):
+                            preview = self.path == "/api/privacy"
+                            result = review_request(payload, self.token(), preview=preview,
+                                                    storage=storage, user_id=user[0], save_only=not preview)
+                            self.send_json(200, result)
                             return
                         if self.path == "/api/page-text":
                             page = payload.get("page") if isinstance(payload, dict) else None
@@ -220,18 +223,40 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                                 raise RequestError(400, "В документе нет такой страницы.")
                             self.send_json(200, {"text": policy.pages[page - 1].text})
                             return
-                        factory = model_factory
-                        if model_factory is web_model and isinstance(payload, dict) and payload.get("mode") in ("scenario_set", "profile"):
-                            factory = lambda: web_model(timeout=35)
-                        if isinstance(payload, dict):
-                            payload.pop("event_id", None)
+                        general = isinstance(payload, dict) and payload.get("mode") == "general"
+                        if general:
+                            if "pdf_base64" in payload or "rules_document" in payload:
+                                raise RequestError(400, "Для вопросов по PDF используйте чат с полисом.")
+                            if "privacy" in payload:
+                                raise RequestError(409, "Обновите страницу. Общий чат работает без обезличивания.")
+                        else:
+                            protected = review_request(payload, self.token(), preview=False,
+                                                       storage=storage, user_id=user[0])
+
+                        def factory():
+                            if model_factory is web_model and payload.get("mode") in ("scenario_set", "profile"):
+                                model = web_model(timeout=35)
+                            else:
+                                model = model_factory()
+                            send = model.send if isinstance(model, PrivateModel) else model.invoke
+                            if general:
+                                return SimpleNamespace(invoke=send)
+                            return PrivateModel(send, protected)
+
+                        payload.pop("event_id", None)
                         result = analyze(payload, factory)
                     finally:
                         analysis_slots.release()
                     status = 502 if result["status"] == "error" else 200
+            except PDFReviewRequired as error:
+                status, result = error.status, {"status": "error", "review_required": True, "message": str(error)}
             except RequestError as error:
                 status = error.status
                 result = {"status": "error", "verdict": None, "message": str(error), "retryable": status in (429, 503)}
+            except WorkspaceConflict as error:
+                status, result = 409, {"status": "error", "message": str(error), "retryable": True}
+            except sqlite3.Error:
+                status, result = 503, {"status": "error", "message": "Не удалось прочитать или сохранить замены.", "retryable": True}
             except (OSError, ValueError):
                 status = 500
                 result = {"status": "error", "verdict": None, "message": "Не удалось обработать запрос."}

@@ -5,11 +5,11 @@
 ## Где искать
 
 - В `policy_analysis/` запрос идёт из `web.py` в `analysis.py:analyze`. Вопросы по договору — `document_questions.py`, проверка события — `agent/verdict_agent.py`, GigaChat — `agent/gigachat.py`.
+- Локальная маскировка текста перед отправкой в GigaChat — `policy_analysis/privacy.py`. Проверка без модели — `.venv/bin/python -m policy_analysis.privacy файл.pdf` (также TXT).
+- Предпросмотр перед отправкой — `web/privacy.js`, `web/privacy.css` и `policy_analysis/privacy_review.py`. Общие вопросы (mode=general) отправляются без маскировки и предпросмотра. Для нового PDF нужен `POST /api/privacy`. По проверенному PDF сообщения идут сразу в `POST /api/analyze`. Ответ 409 с `review_required` запрашивает проверку только новых или изменённых PDF. Проверки PDF хранятся в SQLite (`storage.py`, таблица `pdf_reviews`). Изменение замен без анализа — `POST /api/privacy/save`.
 - PDF — `pdf_ingestion.py`, поиск условий — `retrieval.py`, цитаты — `citations.py`, карточка — `profile.py`, подбор правил — `registry.py`, SQLite — `storage.py`.
 - Публичный поиск (`public_rules.py`, `rule_index.py`) только для справки. Выводы по полису обосновывай цитатами со страницами из полиса и применимых правил.
 - В `web/` главная — `index.html`, кабинет и чат — `workspace.html` и `app.js`, карточка — `profile.js`, отчёт — `report.js`.
-
-- Редактор договоров — `web/contracts.html`, `contracts.css`, `contracts.js` и `policy_analysis/contracts.py`. Для PDF нужны системные шрифты macOS или Liberation 2 в Linux.
 
 ## Команды из корня (macOS, Python 3.12)
 

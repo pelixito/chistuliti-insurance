@@ -11,10 +11,12 @@
   <link rel="stylesheet" href="styles.css?v=7">
   <link rel="stylesheet" href="report.css">
   <link rel="stylesheet" href="profile.css">
-  <script src="app.js?v=21" defer></script>
+  <link rel="stylesheet" href="privacy.css">
+  <script src="privacy.js?v=4" defer></script>
+  <script src="app.js?v=25" defer></script>
   <script src="citation.js" defer></script>
   <script src="report.js" defer></script>
-  <script src="profile.js" defer></script>
+  <script src="profile.js?v=3" defer></script>
   <script src="rules.js" defer></script>
 </head>
 <body>
@@ -48,7 +50,6 @@
       </a>
       <div class="masthead-actions">
         <button class="icon-button open-sidebar" id="open-sidebar" type="button" aria-label="Открыть боковую панель" aria-controls="sidebar"><svg><use href="#panel"/></svg></button>
-        <a class="new-chat contracts-link" href="contracts.html" title="Редактор договоров" aria-label="Договоры"><svg aria-hidden="true"><use href="#file"/></svg><span>Договоры</span></a>
         <button class="new-chat" id="new-chat" type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#edit"/></svg><span>Новый чат</span></button>
         <div class="account-control">
           <button class="account" id="account" type="button" aria-label="Гость — меню аккаунта" aria-expanded="false" aria-controls="account-menu">
@@ -117,6 +118,7 @@
         <div class="content-width">
           <div class="analysis-actions" id="analysis-actions" hidden>
             <button type="button" id="simulate-incidents" hidden>Симулировать происшествия</button>
+            <button type="button" id="edit-privacy" hidden>Скрытые данные</button>
             <button type="button" id="attach-policy-rules">Приложить PDF правил</button>
             <button type="button" id="cancel-analysis" hidden>Остановить ожидание</button>
             <button type="button" id="retry-analysis" hidden>Повторить проверку</button>
@@ -156,7 +158,7 @@
         <label for="policy-category">Папка</label>
         <select id="policy-category" name="category"></select>
       </div>
-      <p class="card-caption">Для составления карточки выбранные фрагменты полиса отправятся в GigaChat. Используйте обезличенный PDF.</p>
+      <p class="card-caption">После добавления проверьте, какие данные скрыты. Фрагменты полиса отправятся в GigaChat только с вашего подтверждения.</p>
       <button class="primary dialog-submit" id="save-file" type="submit">Добавить в чат</button>
     </form>
   </dialog>

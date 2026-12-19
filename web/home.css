@@ -1,4 +1,4 @@
-.home, .draft-page { min-height: 100dvh; background: var(--paper); }
+.home { min-height: 100dvh; background: var(--paper); }
 .page-width { width: min(1320px, calc(100% - clamp(40px, 8vw, 128px))); margin-inline: auto; }
 .site-header { border-bottom: 1px solid var(--border); }
 .header-inner, .footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
@@ -33,7 +33,7 @@
 .header-inner .masthead-actions { gap: 4px; }
 .header-inner .home-button { min-height: 42px; padding: 9px 18px; }
 .icon { width: 20px; height: 20px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-.home p, .draft-page p { margin: 0; line-height: 1.58; }
+.home p { margin: 0; line-height: 1.58; }
 .home-main {
   --road-height: clamp(510px, min(calc(100svh - 78px), 56vw), 790px);
   --hero-green: #123c30;
@@ -221,10 +221,10 @@
 .policy-types { color: #d7ecb8; }
 .policy-types::before { content: ""; width: 27px; height: 1px; margin-right: 3px; background: currentColor; }
 .policy-types span { color: #90b59e; font-weight: 400; }
-.intro h1, .home h2, .draft-heading h1 { margin: 0; font-weight: 560; letter-spacing: -.025em; }
-.intro h1 { margin: 22px 0; font-size: clamp(3rem, 4.85vw, 4.8rem); letter-spacing: .015em; line-height: 1.02; }
-.intro h1 em, .home h2 em, .draft-heading h1 em { font-family: var(--serif); font-weight: 400; font-style: italic; letter-spacing: -.015em; }
-.intro h1 em { color: #d8efb5; letter-spacing: .012em; }
+.intro h1, .home h2 { margin: 0; font-weight: 560; letter-spacing: -.025em; }
+.intro h1 { margin: 22px 0; font-size: clamp(3rem, 4.85vw, 4.8rem); font-weight: 650; letter-spacing: 0; line-height: 1.07; }
+.intro h1 em, .home h2 em { font-family: var(--serif); font-weight: 400; font-style: italic; letter-spacing: -.015em; }
+.intro h1 em { color: var(--lime); letter-spacing: .005em; }
 .intro-description { max-width: 28em; color: #e4ede7; font-size: clamp(1rem, 1.22vw, 1.13rem); }
 .intro-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px; margin-top: 28px; }
 .card-link { display: inline-flex; align-items: center; min-height: 44px; font-size: .9375rem; font-weight: 650; text-underline-offset: 5px; text-decoration-thickness: 1px; }
@@ -340,8 +340,6 @@
 .home .site-header .brand-mark { outline: 1px solid #ffffff40; }
 .home-main { margin-top: -78px; --road-height: clamp(590px, min(96svh, 60vw), 860px); }
 .intro { padding-top: 78px; }
-.intro h1 { font-weight: 650; letter-spacing: -.05em; line-height: 1.07; }
-.intro h1 em { letter-spacing: -.035em; color: var(--lime); }
 .intro-description { text-wrap: pretty; }
 .intro-actions .lime { min-height: 54px; padding-inline: 24px; gap: 20px; font-size: 1rem; }
 .intro-actions span { font-size: 1.35rem; line-height: 1; }
@@ -404,7 +402,7 @@
   .intro-actions { flex-direction: column; align-items: stretch; }
   .example-link { justify-content: center; }
   .intro-copy { padding-bottom: 0; }
-  .intro h1 { font-size: 9.3vw; }
+  .intro h1 { font-size: 8.8vw; }
   .home .header-inner .home-button { padding-inline: 8px; }
   .sample-chat summary, .sample-chat p { padding-inline: 16px; }
   .sample-chat blockquote { margin-inline: 16px; }

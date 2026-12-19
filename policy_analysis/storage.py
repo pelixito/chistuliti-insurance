@@ -23,6 +23,16 @@ def validate_pdf(value):
     data = base64.b64decode(encoded, validate=True)
     if len(data) > 25 * 1024 * 1024 or b"%PDF-" not in data[:1024]:
         raise ValueError("Ожидается PDF размером до 25 МиБ.")
+    return hashlib.sha256(data).hexdigest()
+
+
+def document_keys(entry):
+    keys = set()
+    if "file" in entry:
+        keys.add("policy:" + validate_pdf(entry["file"]))
+    for rule in entry.get("rulesDocuments", {}).values():
+        keys.add("rules:" + validate_pdf(rule["file"]))
+    return keys
 
 
 class Storage:
@@ -36,6 +46,10 @@ class Storage:
                 CREATE TABLE IF NOT EXISTS attachments (
                     user_id INTEGER NOT NULL, chat_id TEXT NOT NULL, data TEXT NOT NULL,
                     PRIMARY KEY(user_id, chat_id)
+                );
+                CREATE TABLE IF NOT EXISTS pdf_reviews (
+                    user_id INTEGER NOT NULL, chat_id TEXT NOT NULL, document TEXT NOT NULL,
+                    data TEXT NOT NULL, PRIMARY KEY(user_id, chat_id, document)
                 );
                 CREATE TABLE IF NOT EXISTS entries (user_id INTEGER NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(user_id, kind, id));
             ''')
@@ -108,6 +122,31 @@ class Storage:
             return None
         return {**json.loads(row[0]), **(json.loads(row[2]) if row[2] else {}), "_version": row[1]}
 
+    def reviews(self, user_id, chat_id):
+        with self.connect() as db:
+            rows = db.execute("SELECT document, data FROM pdf_reviews WHERE user_id = ? AND chat_id = ?",
+                              (user_id, chat_id))
+            return {key: json.loads(data) for key, data in rows}
+
+    def save_reviews(self, user_id, chat_id, expected, updates):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                """SELECT coalesce(attachments.data, entries.data) FROM entries
+                   LEFT JOIN attachments ON attachments.user_id = entries.user_id AND attachments.chat_id = entries.id
+                   WHERE entries.user_id = ? AND entries.kind = 'policies' AND entries.id = ?""",
+                (user_id, chat_id),
+            ).fetchone()
+            if not row or not updates.keys() <= document_keys(json.loads(row[0])):
+                raise WorkspaceConflict("Файл изменился или не сохранён. Откройте полис заново.")
+            for key, review in updates.items():
+                params = (user_id, chat_id, key)
+                old = db.execute("SELECT data FROM pdf_reviews WHERE user_id = ? AND chat_id = ? AND document = ?",
+                                 params).fetchone()
+                if (json.loads(old[0]) if old else None) != expected.get(key):
+                    raise WorkspaceConflict("Скрытые данные изменились. Откройте проверку заново.")
+                db.execute("INSERT OR REPLACE INTO pdf_reviews VALUES (?, ?, ?, ?)", (*params, json.dumps(review)))
+
     def save(self, user_id, payload):
         kind, entry = payload.get('kind'), payload.get('entry')
         if kind not in ('folders', 'policies') or not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or len(entry['id']) > 200:
@@ -117,7 +156,7 @@ class Storage:
         if type(version) is not int or not 0 <= version < 2**63 - 1 or type(remove) is not bool:
             raise ValueError("Некорректная версия записи.")
         keep_attachments = payload.get("keep_attachments", False)
-        if type(keep_attachments) is not bool or (keep_attachments and (not version or kind != "policies")):
+        if type(keep_attachments) is not bool or (keep_attachments and (remove or not version or kind != "policies")):
             raise ValueError("Некорректный режим сохранения вложений.")
         attachments = {}
         if not remove:
@@ -127,15 +166,14 @@ class Storage:
             if kind == "policies":
                 if not isinstance(entry.get("category"), str) or not isinstance(entry.get("messages", []), list):
                     raise ValueError("Некорректные данные чата.")
-                if "file" in entry:
-                    validate_pdf(entry["file"])
                 rules = entry.get("rulesDocuments", {})
                 if not isinstance(rules, dict) or len(rules) > 3:
                     raise ValueError("В чате можно хранить до трёх файлов правил.")
                 for rule in rules.values():
                     if not isinstance(rule, dict) or not isinstance(rule.get("name"), str):
                         raise ValueError("Некорректные данные правил.")
-                    validate_pdf(rule.get("file"))
+                    if "file" not in rule:
+                        raise ValueError("Выберите файл правил.")
                 attachments = {key: entry.pop(key) for key in ("file", "rulesDocuments") if key in entry}
                 if keep_attachments and attachments:
                     raise ValueError("Вложения уже сохранены.")
@@ -160,6 +198,13 @@ class Storage:
             if changed.rowcount != 1:
                 raise WorkspaceConflict("Запись изменилась в другой вкладке. Обновите рабочую область.")
             if kind == "policies" and not keep_attachments:
+                remaining = document_keys(attachments)
+                rows = db.execute("SELECT document FROM pdf_reviews WHERE user_id = ? AND chat_id = ?",
+                                  (user_id, entry["id"])).fetchall()
+                for document, in rows:
+                    if document not in remaining:
+                        db.execute("DELETE FROM pdf_reviews WHERE user_id = ? AND chat_id = ? AND document = ?",
+                                   (user_id, entry["id"], document))
                 if attachments and not remove:
                     encoded = json.dumps(attachments, ensure_ascii=False)
                     used, = db.execute(

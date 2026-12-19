@@ -577,6 +577,8 @@ function renderChat() {
   suggestions.hidden = general || !canSend || busy || uploading || history.some(message => message.role === "user");
   analysisActions.hidden = !canSend;
   attachRules.hidden = general;
+  byId("edit-privacy").hidden = !chat?.file;
+  byId("edit-privacy").disabled = busy || uploading || deleting;
   localChatEntry.hidden = connectedMode;
   byId("simulate-incidents").hidden = !connectedMode || !chat?.file;
   byId("simulate-incidents").disabled = busy || uploading || deleting;
@@ -602,8 +604,8 @@ function renderChat() {
   if (byId("clarification").hidden) question.removeAttribute("aria-describedby");
   else question.setAttribute("aria-describedby", "clarification-prompt");
   window.refreshProfile?.();
-  privacyText.textContent = general ? "Вопрос отправляется в GigaChat." : canSend
-    ? "Описание события, уточнения и выбранные фрагменты PDF отправляются в GigaChat. Используйте учебные или обезличенные данные."
+  privacyText.textContent = general ? "Сообщения отправляются в GigaChat как есть. Не указывайте личные данные." : canSend
+    ? "Для проверенных PDF замены применяются автоматически. Вопрос отправляется в GigaChat без повторного просмотра."
     : "Файлы сохраняются в вашем аккаунте на локальном сервере.";
 }
 
@@ -674,6 +676,41 @@ byId("simulate-incidents").addEventListener("click", () => {
   void requestAnalysis(chat, { mode: "scenario_set", facts });
 });
 
+async function policyPayload(chat, input) {
+  const file = chat.file;
+  const rules = chat.rulesDocuments?.[chat.activeRulesId];
+  const payload = { ...input, mode: input.mode ?? "policy", chat_id: chat.id,
+    filename: chat.fileName, pdf_base64: await encodePdf(file) };
+  if (rules) payload.rules_document = { filename: rules.name, pdf_base64: await encodePdf(rules.file) };
+  await saveQueue;
+  if (chat.file !== file || rules !== chat.rulesDocuments?.[chat.activeRulesId] || chats.get(chat.id) !== chat) {
+    throw Error("Документы изменились. Откройте полис заново.");
+  }
+  return payload;
+}
+
+byId("edit-privacy").addEventListener("click", async () => {
+  const chat = currentChat;
+  if (!chat?.file) return;
+  const button = byId("edit-privacy");
+  button.disabled = true;
+  let message;
+  try {
+    const payload = await policyPayload(chat, {mode: "profile", edit_privacy: true});
+    payload.privacy = await reviewPrivacy(payload, workspaceContext);
+    await api("/api/privacy/save", payload);
+    message = "Замены сохранены. Они применятся при следующем запросе.";
+  } catch (error) {
+    message = error.message;
+  } finally {
+    if (chat === currentChat) {
+      rulesFileNotice.textContent = message;
+      rulesFileNotice.hidden = false;
+      renderChat();
+    }
+  }
+});
+
 async function requestAnalysis(chat, input) {
   const file = chat.file;
   const general = chat.category === generalFolder && !file;
@@ -686,20 +723,24 @@ async function requestAnalysis(chat, input) {
   renderChat();
   let result;
   try {
-    const payload = file
-      ? { ...input, mode: input.mode ?? "policy", filename: chat.fileName, pdf_base64: await encodePdf(file) }
-      : { ...input, mode: "general" };
-    const rules = chat.rulesDocuments?.[chat.activeRulesId];
-    if (file && rules) {
-      payload.rules_document = { filename: rules.name, pdf_base64: await encodePdf(rules.file) };
+    let payload;
+    if (general) {
+      payload = {mode: "general", facts: input.facts, clarifications: input.clarifications};
+    } else {
+      payload = await policyPayload(chat, input);
     }
-    const response = await fetch("/api/analyze", {
+    const analyze = () => fetch("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Workspace-Session": workspaceContext },
       body: JSON.stringify(payload),
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(input.mode === "scenario_set" ? 110000 : 80000)]),
     });
+    const response = await analyze();
     result = await response.json();
+    if (!general && response.status === 409 && result.review_required) {
+      payload.privacy = await reviewPrivacy(payload, workspaceContext, controller.signal);
+      result = await (await analyze()).json();
+    }
     if (general && response.status === 400 && result.message?.startsWith("Выберите PDF")) {
       result = {
         status: "error",
@@ -707,8 +748,8 @@ async function requestAnalysis(chat, input) {
         message: "Запущена старая версия сервера. Перезапустите сервер и нажмите «Повторить проверку». Для этого чата PDF не нужен.",
       };
     }
-  } catch {
-    result = { status: "error", retryable: true, message: "Связь прервалась или сервер не успел ответить. Повторите проверку." };
+  } catch (error) {
+    result = { status: "error", retryable: true, message: error.name === "Error" ? error.message : "Связь прервалась или сервер не успел ответить. Повторите проверку." };
   }
   if (controller.signal.aborted) {
     result = { status: "error", retryable: true, message: "Ожидание остановлено. Сервер может завершить обработку запроса." };

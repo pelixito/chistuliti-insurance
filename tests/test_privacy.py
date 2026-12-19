@@ -1,9 +1,14 @@
 import json
+import subprocess
+import sys
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from policy_analysis.agent.gigachat import ChatModel, HumanMessage
+from policy_analysis.privacy import Redactor, protected_matches
 
 
 class PrivacyTests(unittest.TestCase):
@@ -41,3 +46,65 @@ class PrivacyTests(unittest.TestCase):
         self.assertNotEqual(*self.sent)
         result = self.model.invoke([HumanMessage(self.sent[0] + " peter@example.com")])
         self.assertEqual(result.content, self.sent[0] + " peter@example.com")
+
+    def test_people_and_companies_in_passages(self):
+        passages = [
+            'Страхователь: ООО "Север и Юг"',
+            'ПАО СК «Север»',
+            'Организация: «Север»',
+            'ИП Петров Пётр Сергеевич',
+            'Водитель: Петров П. С.',
+            'П. С. Петров',
+            'Пётр Сергеевич Петров',
+            'ПЕТРОВ ПЁТР СЕРГЕЕВИЧ',
+            'Пётр Петров',
+            'Фамилия: Ким\nИмя: Анна',
+            'Ф.И.О.: Ким\nАнна\nСергеевна',
+        ]
+        data = {"passages": [{"text": text, "index": i} for i, text in enumerate(passages)]}
+        reply = self.model.invoke([HumanMessage(json.dumps(data, ensure_ascii=False))])
+        self.assertEqual(json.loads(reply.content), data)
+        masked = json.loads(self.sent[0])
+        for item in masked["passages"]:
+            self.assertNotRegex(item["text"], r"(?i)север|юг|петр|пётр|серге|ким|анна|П\.|С\.")
+            self.assertIn("[", item["text"])
+
+    def test_requisites_and_coverage(self):
+        text = ("ООО Север ИНН 1234567890, ОГРН 1234567890123, р/с 12345678901234567890\n"
+                "Дата рождения: 15.03.1980, СНИЛС 123-456-789 01, госномер А123ВС196\n"
+                "Адрес регистрации: г. Тула, ул. Садовая, д. 2\n")
+        coverage = "Водитель ТС обязан сообщить о ДТП. С 01.01.2026 франшиза 15 000 ₽."
+        reply = self.model.invoke([HumanMessage(text + coverage)])
+        self.assertEqual(reply.content, text + coverage)
+        self.assertTrue(self.sent[0].endswith(coverage))
+        self.assertNotRegex(self.sent[0], "Север|123456|15.03.1980|123-456|А123|Тула|Садовая")
+
+    def test_json_response_to_plain_contract(self):
+        redactor = Redactor()
+        text = 'ООО "Север" и Иванов Иван Иванович'
+        masked = redactor.mask_message(text)
+        self.assertNotIn("Север", masked)
+        reply = json.dumps({"quote": masked})
+        self.assertEqual(json.loads(redactor.restore_message(reply))["quote"], text)
+
+    def test_local_cli_without_model(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "policy.txt"
+            original = "ООО «Север», Иванов Иван Иванович, франшиза 15000 руб."
+            path.write_text(original, encoding="utf-8")
+            output = subprocess.check_output(
+                [sys.executable, "-S", "-m", "policy_analysis.privacy", str(path)],
+                encoding="utf-8",
+            )
+            self.assertNotRegex(output, "Север|Иван")
+            self.assertIn("15000 руб.", output)
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_manual_replacements_overlap_and_survive_json_round_trip(self):
+        values = dict.fromkeys(["Код [42]", "[42] Секрет", "аба"], "manual")
+        redactor = Redactor(protected_matches(values))
+        text = "КОД\n[42] секрет, код  [42] Секрет, абаба"
+        request = json.dumps({"text": text}, ensure_ascii=False)
+        masked = redactor.mask_message(request)
+        self.assertNotRegex(masked, r"(?i)код|42\]|секрет|[аб]")
+        self.assertEqual(json.loads(redactor.restore_message(masked))["text"], text)
