@@ -387,6 +387,34 @@ dialog select { appearance: none; padding-right: 35px; background-image: url("da
   overflow: auto;
 }
 
+.rules-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 16px;
+  background: var(--surface-tint);
+  border-radius: 12px;
+}
+.rules-modes button {
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 4px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rules-modes button[aria-pressed="true"] { color: var(--action-ink); background: var(--action-bg); }
+#examples-info { margin-bottom: 18px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+#examples-counts { display: block; color: var(--ink); margin-bottom: 4px; }
+#rules-query { margin-bottom: 14px; }
+@media (max-width: 400px) {
+  .rules-dialog { padding: 14px; }
+  .rules-modes button { font-size: 13px; }
+}
 .rules-results {
   display: grid;
   gap: 12px;

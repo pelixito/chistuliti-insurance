@@ -23,6 +23,7 @@ from policy_analysis.agent.rule_pack import local_links
 from policy_analysis.analysis import MAX_PDF_BYTES, MODEL_TIMEOUT, RequestError, analyze, read_uploaded_policy
 from policy_analysis.paths import GIGACHAT_CA_PATH, RESOURCE_ROOT, STATE_ROOT
 from policy_analysis.rule_index import semantic_search
+from policy_analysis.reference_index import EXAMPLES, search_examples
 from policy_analysis.public_rules import cached_rule_pdf
 
 
@@ -98,6 +99,12 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
 
+        def log_request(self, code="-", size="-"):
+            if self.path.partition("?")[0] == "/api/search-examples":
+                self.log_message("GET /api/search-examples %s", code)
+            else:
+                super().log_request(code, size)
+
         def end_headers(self):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
@@ -147,7 +154,15 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
             return user
 
         def do_GET(self):
-            if self.path == "/api/session":
+            if self.path.partition("?")[0] == "/api/search-examples":
+                try:
+                    params = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+                    query = params.get("q", [""])[0]
+                    product = params.get("insurance_type", [None])[0]
+                    self.send_json(200, search_examples(EXAMPLES, query, product))
+                except (ValueError, KeyError, OSError):
+                    self.send_json(400, {"message": "Проверьте запрос и доступность индекса примеров."})
+            elif self.path == "/api/session":
                 token = self.token()
                 user = storage.user(token)
                 self.send_json(200, {"login": user[1], "context": self.session_context(token)} if user else {"login": None})

@@ -47,7 +47,8 @@ def _atomic_text_file(path: Path):
             temp_path.unlink(missing_ok=True)
 
 
-def build_index(registry_path: Path, directory: Path, *, documents_root: Path | None = None) -> dict:
+def build_index(registry_path: Path, directory: Path, *, documents_root: Path | None = None,
+                require_chroma: bool = False) -> dict:
     """Опубликовать снимок только после записи всех фрагментов."""
     registry = load_registry(registry_path)
     if not registry:
@@ -92,6 +93,16 @@ def build_index(registry_path: Path, directory: Path, *, documents_root: Path | 
                 metadata["section_id"] = fragment.section_id
             records.append((f"{name}:{ordinal}", fragment.text, metadata))
 
+    return publish_records(directory, fingerprint, records, {
+        "pages_without_text": {
+            name: [page.page_number for page in document.pages if not page.text.strip()]
+            for name, document in documents.items() if any(not page.text.strip() for page in document.pages)
+        },
+    }, require_chroma=require_chroma)
+
+
+def publish_records(directory, fingerprint, records, details, *, require_chroma):
+    """Сменить активный снимок только после записи всех обязательных форматов."""
     if not records:
         raise ValueError("В документах не найдено фрагментов для индекса.")
     build_input = [fingerprint, records, _EMBEDDING_FINGERPRINT]
@@ -105,13 +116,12 @@ def build_index(registry_path: Path, directory: Path, *, documents_root: Path | 
             temp.write(json.dumps([passage, metadata, vector], ensure_ascii=False) + "\n")
 
     snapshot = {
-        "collection": collection_name, "documents": len(documents), "fragments": len(records),
+        "collection": collection_name, "documents": len(fingerprint), "fragments": len(records),
         "embedding_fingerprint": _EMBEDDING_FINGERPRINT,
-        "pages_without_text": {
-            name: [page.page_number for page in document.pages if not page.text.strip()]
-            for name, document in documents.items() if any(not page.text.strip() for page in document.pages)
-        },
+        **details,
     }
+    if require_chroma:
+        chroma_index.import_records(directory, snapshot, _jsonl_records(directory, snapshot))
     with _atomic_text_file(directory / _SNAPSHOT_FILE) as temp:
         json.dump(snapshot, temp, ensure_ascii=False)
     return snapshot

@@ -11,58 +11,117 @@ function showRulesStatus(message) {
   rulesStatus.hidden = !message;
 }
 
-function ruleResult({ text, source }) {
+const rulesMode = document.getElementById("rules-mode");
+const examplesMode = document.getElementById("examples-mode");
+const examplesInfo = document.getElementById("examples-info");
+const examplesCounts = document.getElementById("examples-counts");
+let searchingExamples = false;
+let rulesRequest = 0;
+
+function resultItem(details, text, href, label, page) {
   const item = document.createElement("li");
   const title = document.createElement("strong");
-  const details = [source.insurer, source.edition, `стр. ${source.page}`];
-  if (source.clause_number) details.push(`п. ${source.clause_number}`);
   title.textContent = details.filter(Boolean).join(" · ");
-
   const quote = document.createElement("blockquote");
   quote.textContent = text;
   item.append(title, quote);
 
-  if (source.pdf_url) {
-    const url = new URL(source.pdf_url);
-    if (url.protocol === "https:" || url.protocol === "http:") {
-      url.hash = `page=${source.page}`;
-      const link = document.createElement("a");
-      link.href = url.href;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = "Открыть страницу в PDF";
-      item.append(link);
-    }
+  if (!href) return item;
+  let url;
+  try { url = new URL(href); } catch { return item; }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return item;
+  if (page) url.hash = `page=${page}`;
+  const link = document.createElement("a");
+  link.href = url.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = label;
+  item.append(link);
+  return item;
+}
+
+function ruleResult({ text, source }) {
+  const details = [source.insurer, source.edition, `стр. ${source.page}`];
+  if (source.clause_number) details.push(`п. ${source.clause_number}`);
+  const item = resultItem(details, text, source.pdf_url, "Открыть страницу в PDF", source.page);
+  if (!source.pdf_url && source.kind === "rules" && /^[a-f0-9]{64}$/.test(source.document_id)
+      && Number.isInteger(source.page) && source.page > 0) {
+    const link = document.createElement("a");
+    link.href = `/api/verified-rules/${source.document_id}.pdf#page=${source.page}`;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Открыть страницу в PDF";
+    item.append(link);
   }
   return item;
 }
 
-rulesForm.addEventListener("submit", async (event) => {
+function exampleResult({ key, product, kind, url, pages, page, text }) {
+  const names = { osago: "ОСАГО", kasko: "КАСКО", dms: "ДМС" };
+  const details = [names[product], kind, key, `стр. ${page} в примере`];
+  const label = pages ? `Открыть источник (стр. ${pages})` : "Открыть источник";
+  return resultItem(details, text, url, label);
+}
+
+function selectRulesMode(examples) {
+  if (examples === searchingExamples) return;
+  searchingExamples = examples;
+  rulesMode.setAttribute("aria-pressed", String(!examples));
+  examplesMode.setAttribute("aria-pressed", String(examples));
+  examplesInfo.hidden = !examples;
+  examplesCounts.textContent = "";
+  return searchDocuments("");
+}
+
+rulesMode.addEventListener("click", () => selectRulesMode(false));
+examplesMode.addEventListener("click", () => selectRulesMode(true));
+rulesForm.addEventListener("submit", event => {
   event.preventDefault();
-  if (rulesSubmit.disabled) return;
   const query = document.getElementById("rules-query").value.trim();
-  const insuranceType = document.getElementById("rules-type").value || null;
-  rulesSubmit.disabled = true;
+  if (query && !rulesSubmit.disabled) return searchDocuments(query);
+});
+
+async function searchDocuments(query) {
+  const request = ++rulesRequest;
   rulesResults.hidden = true;
   rulesResults.replaceChildren();
-  showRulesStatus("Ищу в базе правил…");
+  rulesSubmit.disabled = Boolean(query);
+  showRulesStatus("");
+  if (!query && !searchingExamples) return;
+
+  const insuranceType = document.getElementById("rules-type").value || null;
+  const params = new URLSearchParams({ q: query });
+  if (insuranceType) params.set("insurance_type", insuranceType);
+  showRulesStatus(query ? "Ищу в документах…" : "Загружаю сведения о подборке…");
   try {
-    const response = await fetch("/api/search-rules", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, insurance_type: insuranceType }),
-    });
+    const response = searchingExamples
+      ? await fetch("/api/search-examples" + (query ? "?" + params : ""))
+      : await fetch("/api/search-rules", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query, insurance_type: insuranceType }),
+        });
     const result = await response.json();
+    if (request !== rulesRequest) return;
     if (!response.ok) {
       showRulesStatus(result.message || "Не удалось выполнить поиск.");
       return;
     }
-    rulesResults.replaceChildren(...result.matches.map(ruleResult));
-    rulesResults.hidden = result.matches.length === 0;
-    showRulesStatus(result.matches.length ? "" : "Подходящих фрагментов не найдено.");
+    if (searchingExamples) {
+      const { documents, sources, fragments } = result;
+      examplesCounts.textContent = `PDF — ${documents} · Источники — ${sources} · Фрагменты — ${fragments}`;
+      if (!documents || !query) {
+        showRulesStatus(documents ? "" : "Подборка примеров не подключена.");
+        return;
+      }
+    }
+    const items = searchingExamples ? result.results.map(exampleResult) : result.matches.map(ruleResult);
+    rulesResults.replaceChildren(...items);
+    rulesResults.hidden = !items.length;
+    showRulesStatus(items.length ? "" : "Подходящих фрагментов не найдено.");
   } catch {
-    showRulesStatus("Не удалось подключиться к поиску.");
+    if (request === rulesRequest) showRulesStatus("Не удалось подключиться к поиску.");
   } finally {
-    rulesSubmit.disabled = false;
+    if (request === rulesRequest) rulesSubmit.disabled = false;
   }
-});
+}
