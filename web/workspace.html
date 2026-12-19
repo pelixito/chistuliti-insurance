@@ -8,13 +8,17 @@
   <title>Мои полисы · Обломис</title>
   <link rel="icon" href="assets/brand.svg?v=3" type="image/svg+xml">
   <script src="theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="styles.css?v=8">
+  <link rel="stylesheet" href="sidebar.css">
   <link rel="stylesheet" href="report.css">
   <link rel="stylesheet" href="profile.css">
-  <script src="app.js?v=21" defer></script>
+  <link rel="stylesheet" href="composer.css">
+  <link rel="stylesheet" href="privacy.css">
+  <script src="privacy.js?v=4" defer></script>
+  <script src="app.js?v=25" defer></script>
   <script src="citation.js" defer></script>
   <script src="report.js" defer></script>
-  <script src="profile.js" defer></script>
+  <script src="profile.js?v=3" defer></script>
   <script src="rules.js" defer></script>
 </head>
 <body>
@@ -47,9 +51,7 @@
         <span>Обломис</span>
       </a>
       <div class="masthead-actions">
-        <button class="icon-button open-sidebar" id="open-sidebar" type="button" aria-label="Открыть боковую панель" aria-controls="sidebar"><svg><use href="#panel"/></svg></button>
-        <a class="new-chat contracts-link" href="contracts.html" title="Редактор договоров" aria-label="Договоры"><svg aria-hidden="true"><use href="#file"/></svg><span>Договоры</span></a>
-        <button class="new-chat" id="new-chat" type="button" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#edit"/></svg><span>Новый чат</span></button>
+        <button class="icon-button open-sidebar" id="open-sidebar" type="button" aria-controls="sidebar" aria-expanded="false"><svg aria-hidden="true"><use href="#panel"/></svg><span>Папки</span></button>
         <div class="account-control">
           <button class="account" id="account" type="button" aria-label="Гость — меню аккаунта" aria-expanded="false" aria-controls="account-menu">
             <span class="avatar" id="avatar" aria-hidden="true">Г</span>
@@ -78,7 +80,7 @@
           <button class="icon-button side-toggle" id="close-sidebar" type="button" aria-label="Свернуть боковую панель"><svg><use href="#panel"/></svg></button>
         </div>
         <button class="add-folder" id="add-folder" type="button" aria-haspopup="dialog">+ Новая папка</button>
-        <button class="add-folder" id="open-rules" type="button" aria-haspopup="dialog">Поиск по правилам</button>
+        <button class="add-folder" id="open-rules" type="button" aria-haspopup="dialog">Правила и примеры</button>
         <div id="folders"></div>
       </nav>
     </aside>
@@ -102,6 +104,7 @@
               <svg aria-hidden="true"><use href="#file"/></svg>
               Загрузить полис
             </button>
+            <a href="demo.html#trial">Попробовать на примере</a>
             <p class="card-caption" id="upload-hint">PDF до 25 МБ · можно перетащить на кнопку</p>
             <p class="file-error" id="file-error" role="alert" hidden></p>
           </div>
@@ -109,6 +112,7 @@
         </section>
 
         <section class="conversation content-width" id="conversation" aria-label="Переписка" hidden>
+          <section id="audit-preview" class="audit-preview" aria-live="polite" hidden></section>
           <div class="messages" id="messages" role="log" aria-label="Сообщения"></div>
         </section>
       </div>
@@ -116,19 +120,32 @@
       <footer class="chat-footer">
         <div class="content-width">
           <div class="analysis-actions" id="analysis-actions" hidden>
-            <button type="button" id="simulate-incidents" hidden>Симулировать происшествия</button>
-            <button type="button" id="attach-policy-rules">Приложить PDF правил</button>
+            <button type="button" id="check-gaps" hidden>Проверить пробелы</button>
+            <button type="button" id="show-exclusions" hidden>Исключения</button>
+            <details class="composer-menu" id="simulate-incidents" name="composer-menu" hidden>
+              <summary>Происшествия ▾</summary>
+              <div class="composer-menu-content">
+                <button type="button" data-scenario-kind="excluded">Что не покрывается · 5</button>
+                <button type="button" data-scenario-kind="covered">Что покрывается · 5</button>
+              </div>
+            </details>
+            <details class="composer-menu" id="composer-more" name="composer-menu" hidden>
+              <summary>Ещё ▾</summary>
+              <div class="composer-menu-content">
+                <button type="button" id="edit-privacy" hidden>Скрытые данные</button>
+                <button type="button" id="attach-policy-rules">Приложить PDF правил</button>
+                <button type="button" id="new-analysis" hidden>Начать новый случай</button>
+                <div class="analysis-actions" id="rules-documents" aria-label="Приложенные правила" hidden></div>
+                <div class="question-suggestions" id="question-suggestions" aria-label="Примеры вопросов" hidden>
+                  <button type="button">Какие риски покрывает полис?</button>
+                  <button type="button">Какая франшиза указана в полисе?</button>
+                </div>
+              </div>
+            </details>
             <button type="button" id="cancel-analysis" hidden>Остановить ожидание</button>
             <button type="button" id="retry-analysis" hidden>Повторить проверку</button>
-            <button type="button" id="new-analysis" hidden>Начать новый случай</button>
           </div>
-          <div class="analysis-actions" id="rules-documents" aria-label="Приложенные правила" hidden></div>
           <p class="storage-notice" id="rules-file-notice" role="status" hidden></p>
-          <div class="question-suggestions" id="question-suggestions" aria-label="Примеры вопросов" hidden>
-            <button type="button">Какие риски покрывает полис?</button>
-            <button type="button">Какие есть исключения?</button>
-            <button type="button">Какая франшиза указана в полисе?</button>
-          </div>
           <section id="clarification" class="clarification" aria-labelledby="clarification-title" hidden></section>
           <form class="composer" id="composer" hidden>
             <textarea id="question" rows="1" maxlength="4000" placeholder="Опишите, что произошло…" aria-label="Описание события" required></textarea>
@@ -138,7 +155,7 @@
             <a href="http://127.0.0.1:8765/workspace.html" target="_blank" rel="noopener">Открыть чат с документом</a>
             <p>Чат работает через локальный сервер. Добавьте PDF на странице приложения, чтобы задать вопрос.</p>
           </div>
-          <p class="privacy"><svg><use href="#lock"/></svg><span id="privacy-text">Файлы хранятся в аккаунте на локальном сервере.</span></p>
+          <p class="privacy"><svg><use href="#lock"/></svg><span id="privacy-text">Используйте только обезличенные PDF. Документы хранятся на сервере.</span></p>
           <p class="storage-notice" id="storage-notice" role="status" hidden></p>
         </div>
       </footer>
@@ -156,7 +173,7 @@
         <label for="policy-category">Папка</label>
         <select id="policy-category" name="category"></select>
       </div>
-      <p class="card-caption">Для составления карточки выбранные фрагменты полиса отправятся в GigaChat. Используйте обезличенный PDF.</p>
+      <p class="card-caption">PDF сохранится на сервере. Проверьте, какие данные скрыты. Фрагменты полиса отправятся в GigaChat только с вашего подтверждения.</p>
       <button class="primary dialog-submit" id="save-file" type="submit">Добавить в чат</button>
     </form>
   </dialog>
@@ -166,10 +183,6 @@
       <div class="dialog-heading"><h2 id="name-title"></h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
       <label for="item-name">Название</label>
       <input id="item-name" maxlength="70" required autofocus>
-      <div class="name-folder-field" id="chat-folder-field" hidden>
-        <label for="chat-folder">Папка</label>
-        <select id="chat-folder"></select>
-      </div>
       <button class="primary dialog-submit" id="save-name" type="submit">Сохранить</button>
     </form>
   </dialog>
@@ -178,18 +191,20 @@
     <form id="auth-form">
       <a href="index.html" class="brand"><img class="brand-mark" src="assets/brand.svg?v=3" width="40" height="40" alt="">Обломис</a>
       <h2 id="auth-title">Вход</h2>
+      <p>Для демонстрации используйте вымышленный логин и отдельный пароль. Загружайте только обезличенные документы.</p>
       <label for="auth-login">Логин</label>
       <input id="auth-login" minlength="3" maxlength="45" autocomplete="username" required autofocus>
       <label for="auth-password">Пароль</label>
       <input id="auth-password" type="password" minlength="8" maxlength="256" autocomplete="current-password" required>
       <p id="auth-error" role="alert"></p>
       <button class="primary dialog-submit" id="auth-submit" type="submit">Войти</button>
+      <a href="demo.html#trial">Войти в пробный аккаунт</a>
       <button class="dialog-submit" id="auth-switch" type="button">Нет аккаунта? Зарегистрироваться</button>
     </form>
   </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">
     <div class="dialog-heading"><h2 id="account-title">Личный кабинет</h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
-    <p>Ваши чаты и документы сохраняются в аккаунте на этом компьютере.</p>
+    <p>Ваши чаты и документы сохраняются в аккаунте на сервере.</p>
     <button class="primary dialog-submit" id="logout" type="button">Выйти</button>
   </dialog>
 
@@ -219,11 +234,19 @@
 
   <dialog id="rules-dialog" class="rules-dialog" aria-labelledby="rules-title">
     <div class="dialog-heading">
-      <h2 id="rules-title">Публичные правила страхования</h2>
+      <h2 id="rules-title">Поиск по документам</h2>
       <button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button>
     </div>
+    <div class="rules-modes" role="group" aria-label="Где искать">
+      <button id="rules-mode" type="button" aria-pressed="true">Публичные правила</button>
+      <button id="examples-mode" type="button" aria-pressed="false">Примеры документов</button>
+    </div>
+    <div id="examples-info" hidden>
+      <strong id="examples-counts" role="status"></strong>
+      Примеры даны для справки. Они не влияют на анализ вашего полиса.
+    </div>
     <form id="rules-form">
-      <label for="rules-query">Что найти в правилах</label>
+      <label for="rules-query">Что найти</label>
       <input id="rules-query" type="search" maxlength="400" placeholder="Например, угон автомобиля" required autofocus>
       <label for="rules-type">Вид страхования</label>
       <select id="rules-type">

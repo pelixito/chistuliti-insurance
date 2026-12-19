@@ -282,3 +282,90 @@ class DocumentQuestionsTests(unittest.TestCase):
             with self.subTest(question=question):
                 passages = _ranked_fragments(policy, question)
                 self.assertTrue(clauses <= {p.source.clause_number for p in passages.values()})
+
+class ScenarioFollowupTests(unittest.TestCase):
+    def setUp(self):
+        self.policy = policy_with_pages("1. Ущерб от града покрывается страхованием.")
+
+    def test_scoped_examples_exclude_history_and_other_group(self):
+        previous = "Град повредил капот автомобиля на парковке."
+        new = "Град разбил заднее стекло машины возле дома."
+
+        def invoke(messages):
+            data = json.loads(messages[-1].content)
+            if "черновик" in messages[0].content:
+                self.assertIn(previous, str(data))
+                return SimpleNamespace(content='{"approved":true}')
+            self.assertEqual(data["scenario_kind"], "covered")
+            self.assertEqual(data["previous_scenarios"], [previous])
+            index = data["passages"][0]["index"]
+            result = {"covered": [
+                {"text": "На парковке град повредил капот автомобиля!", "index": index},
+                {"text": new, "index": index},
+                {"text": "Нет источника", "index": -1},
+            ], "excluded": [{"text": "Другая группа", "index": index}]}
+            return SimpleNamespace(content=json.dumps(result))
+
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=self.policy):
+            result = analyze({"mode": "scenario_set", "scenario_kind": "covered", "previous_scenarios": [previous]},
+                             lambda: SimpleNamespace(invoke=invoke))
+        self.assertEqual(result["scenario_examples"], [new])
+        self.assertIn("1 из 5", result["message"])
+        self.assertIn("[Источник 1]", result["message"])
+        self.assertNotIn("Нестраховые случаи", result["message"])
+
+    def test_invalid_scenario_options_fail_before_pdf(self):
+        for fields in ({"scenario_kind": []}, {"scenario_kind": None}, {"scenario_kind": "both"},
+                       {"previous_scenarios": "строка"}, {"previous_scenarios": [" "]},
+                       {"previous_scenarios": [123]}, {"previous_scenarios": ["x" * 1201]}):
+            with self.subTest(fields=fields):
+                with patch("policy_analysis.analysis.read_uploaded_policy") as read_pdf:
+                    with self.assertRaisesRegex(ValueError, "пример"):
+                        analyze({"mode": "scenario_set", "facts": "Симуляция", **fields}, lambda: None)
+                read_pdf.assert_not_called()
+
+
+class ExclusionOverviewTests(unittest.TestCase):
+    def overview(self, document, rules=None):
+        def no_model():
+            self.fail("Перечень явных исключений должен работать без модели.")
+
+        with (patch("policy_analysis.analysis.read_uploaded_policy", return_value=document),
+              patch("policy_analysis.analysis.read_linked_rules", return_value=rules)):
+            return analyze({"facts": "Какие есть исключения?"}, no_model)
+
+    def test_reads_explicit_exclusions_and_groups_approved_rules_separately(self):
+        policy = policy_with_pages("1. Ущерб от гонок не подлежит возмещению.")
+        rules = policy_with_pages("2. Естественный износ не является страховым случаем.")
+        answer = self.overview(policy, rules)
+        self.assertEqual(answer["status"], "answered")
+        self.assertIsNone(answer["verdict"])
+        self.assertIn("В полисе", answer["message"])
+        self.assertIn("В связанных правилах", answer["message"])
+        self.assertEqual(answer["exclusion_sources"], [[0], [1]])
+        self.assertEqual([c["source"]["document_kind"] for c in answer["citations"]], ["policy", "rules"])
+        self.assertEqual([c["quote"] for c in answer["citations"]],
+                         ["Ущерб от гонок не подлежит возмещению.",
+                          "Естественный износ не является страховым случаем."])
+
+    def test_rules_pdf_is_explained_as_general_rules(self):
+        policy = policy_with_pages("ПРАВИЛА СТРАХОВАНИЯ", "2. Ущерб от гонок не покрывается.")
+        with patch("policy_analysis.analysis.is_rules_document", return_value=True):
+            answer = self.overview(policy)
+        self.assertIn("В загруженных правилах", answer["message"])
+        self.assertNotIn("В полисе", answer["message"])
+        self.assertEqual(answer["citations"][0]["source"]["page"], 2)
+
+    def test_no_explicit_exclusions_does_not_infer_coverage(self):
+        answer = self.overview(policy_with_pages("Страховая сумма — 100 000 рублей."))
+        self.assertEqual(answer["status"], "insufficient_evidence")
+        self.assertFalse(answer.get("citations"))
+
+    def test_specific_question_still_uses_normal_case_routing(self):
+        facts = "Какие есть исключения при ДТП, если я был за рулём?"
+        policy = policy_with_pages("1. Ущерб от гонок не покрывается.")
+        model = DocumentModel(lambda _: None, "out_of_scope")
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy):
+            answer = analyze({"facts": facts}, lambda: model)
+        self.assertEqual(len(model.calls), 1)
+        self.assertEqual(answer["status"], "out_of_scope")

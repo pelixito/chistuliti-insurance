@@ -15,6 +15,11 @@ def ranked_rule_fragments(rules: Policy | None, query: str, *, limit: int = 5) -
         registry = load_registry(RESOURCE_ROOT / "examples" / "public-rules" / "registry.json")
         editions = {key: entry.edition for key, entry in registry.items()
                     if entry.kind == "rules" and entry.sha256 == rules.document_id}
+        if not editions:
+            from policy_analysis.verified_index import verified_entries
+
+            editions = {key: entry.edition for key, entry in verified_entries(require_all=False).items()
+                        if entry.sha256 == rules.document_id}
         if len(set(editions.values())) != 1:
             return {}
         hits = rule_index.semantic_search(current_index(), query, registry_ids=list(editions),

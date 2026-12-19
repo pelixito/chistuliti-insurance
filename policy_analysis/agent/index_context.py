@@ -7,7 +7,21 @@ from pathlib import Path
 from policy_analysis.paths import STATE_ROOT
 
 
-DEFAULT_INDEX = STATE_ROOT / ".chroma" / "public"
+def default_index(root: Path) -> Path:
+    from policy_analysis.rule_index import _read_snapshot
+
+    for name in ("public-v2", "public"):
+        directory = root / name
+        try:
+            snapshot = _read_snapshot(directory)
+            if (directory / (snapshot["collection"] + ".jsonl")).is_file():
+                return directory
+        except (OSError, ValueError):
+            continue
+    return root / "public"
+
+
+DEFAULT_INDEX = default_index(STATE_ROOT / ".chroma")
 _INDEX = ContextVar("rules_index", default=DEFAULT_INDEX)
 
 

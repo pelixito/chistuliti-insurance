@@ -387,6 +387,34 @@ dialog select { appearance: none; padding-right: 35px; background-image: url("da
   overflow: auto;
 }
 
+.rules-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 16px;
+  background: var(--surface-tint);
+  border-radius: 12px;
+}
+.rules-modes button {
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 4px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rules-modes button[aria-pressed="true"] { color: var(--action-ink); background: var(--action-bg); }
+#examples-info { margin-bottom: 18px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+#examples-counts { display: block; color: var(--ink); margin-bottom: 4px; }
+#rules-query { margin-bottom: 14px; }
+@media (max-width: 400px) {
+  .rules-dialog { padding: 14px; }
+  .rules-modes button { font-size: 13px; }
+}
 .rules-results {
   display: grid;
   gap: 12px;
@@ -427,7 +455,18 @@ dialog select { appearance: none; padding-right: 35px; background-image: url("da
 .primary:active:enabled, .send-button:active:enabled, .analysis-actions button:active:enabled, .question-suggestions button:active { transform: scale(.97); }
 .composer { transition: border-color .18s ease, box-shadow .18s ease; }
 .composer:focus-within { outline: 1px solid var(--focus-ring); }
-.message.assistant:last-child .bubble { animation: answer-appear .24s ease-out; }
+.answer-details { margin-top: 8px; }
+.answer-details summary { color: var(--accent-dark); cursor: pointer; font-weight: 600; }
+.bubble p { margin: 0; }
+.bubble ol { margin: 8px 0; padding-inline-start: 1.5em; }
+.bubble li + li { margin-top: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .message.assistant .fresh-answer { animation: reveal-answer .55s ease-out; }
+  @keyframes reveal-answer {
+    from { clip-path: inset(0 0 100%); }
+    to { clip-path: inset(0); }
+  }
+}
 .message.is-loading .bubble { color: var(--muted); border-inline-start: 3px solid var(--accent); }
 .thinking-dots { display: inline-flex; gap: 4px; align-items: center; margin-inline-start: 8px; vertical-align: middle; }
 .thinking-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: thinking-pulse 1.2s ease-in-out infinite; }
@@ -516,11 +555,4 @@ dialog select { appearance: none; padding-right: 35px; background-image: url("da
   .keyboard-open .chat-footer { max-height: 65%; overflow: auto; }
 }
 
-.masthead .contracts-link { background: var(--control-surface); color: var(--accent-dark); text-decoration: none; }
-.masthead .contracts-link:hover { background: var(--control-hover); }
-.masthead .contracts-link svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.7; }
-@media (max-width: 650px) {
-  .contracts-link span { display: none; }
-  .masthead .contracts-link { padding-inline: 8px; }
-}
 @media (max-width: 410px) { .masthead .brand span { display: none; } }

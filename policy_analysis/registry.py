@@ -22,6 +22,10 @@ class RegisteredDocument(BaseModel):
     insurance_type: Literal["kasko", "osago", "dms"]
     kind: Literal["policy", "rules", "tariffs"]
     edition: NonBlankText
+    # Интервал, подтверждённый источником, включительно. Дата утверждения его не заменяет.
+    effective_from: NonBlankText | None = None
+    verified_through: NonBlankText | None = None
+    rules_title: NonBlankText | None = None
     reference_number: NonBlankText | None = None
     sha256: DocumentId | None = None
     rules: tuple[NonBlankText, ...] = ()

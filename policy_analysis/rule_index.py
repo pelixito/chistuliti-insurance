@@ -17,6 +17,7 @@ from time import sleep
 from . import chroma_index, semantic_features
 from .registry import load_document, load_registry, normalize_insurer
 from .semantic_features import embed
+from .search_relevance import evidence_for
 
 _INDEX_VERSION = 2
 _VECTOR = Struct("<512f")
@@ -47,7 +48,8 @@ def _atomic_text_file(path: Path):
             temp_path.unlink(missing_ok=True)
 
 
-def build_index(registry_path: Path, directory: Path, *, documents_root: Path | None = None) -> dict:
+def build_index(registry_path: Path, directory: Path, *, documents_root: Path | None = None,
+                require_chroma: bool = False) -> dict:
     """Опубликовать снимок только после записи всех фрагментов."""
     registry = load_registry(registry_path)
     if not registry:
@@ -92,6 +94,16 @@ def build_index(registry_path: Path, directory: Path, *, documents_root: Path | 
                 metadata["section_id"] = fragment.section_id
             records.append((f"{name}:{ordinal}", fragment.text, metadata))
 
+    return publish_records(directory, fingerprint, records, {
+        "pages_without_text": {
+            name: [page.page_number for page in document.pages if not page.text.strip()]
+            for name, document in documents.items() if any(not page.text.strip() for page in document.pages)
+        },
+    }, require_chroma=require_chroma)
+
+
+def publish_records(directory, fingerprint, records, details, *, require_chroma):
+    """Сменить активный снимок только после записи всех обязательных форматов."""
     if not records:
         raise ValueError("В документах не найдено фрагментов для индекса.")
     build_input = [fingerprint, records, _EMBEDDING_FINGERPRINT]
@@ -105,13 +117,12 @@ def build_index(registry_path: Path, directory: Path, *, documents_root: Path | 
             temp.write(json.dumps([passage, metadata, vector], ensure_ascii=False) + "\n")
 
     snapshot = {
-        "collection": collection_name, "documents": len(documents), "fragments": len(records),
+        "collection": collection_name, "documents": len(fingerprint), "fragments": len(records),
         "embedding_fingerprint": _EMBEDDING_FINGERPRINT,
-        "pages_without_text": {
-            name: [page.page_number for page in document.pages if not page.text.strip()]
-            for name, document in documents.items() if any(not page.text.strip() for page in document.pages)
-        },
+        **details,
     }
+    if require_chroma:
+        chroma_index.import_records(directory, snapshot, _jsonl_records(directory, snapshot))
     with _atomic_text_file(directory / _SNAPSHOT_FILE) as temp:
         json.dump(snapshot, temp, ensure_ascii=False)
     return snapshot
@@ -186,6 +197,7 @@ def semantic_search(
     words = _tokens(_CLAUSE_QUERY.sub(" ", query))
     terms = {word for word in words if len(word) >= 3 and word not in _STOP_WORDS}
     phrase = " " + " ".join(words) + " " if len(words) >= 2 and terms else None
+    evidence = evidence_for(_CLAUSE_QUERY.sub(" ", query))
     query_vector = embed(query)
     filters = {key: value for key, value in {
         "insurance_type": insurance_type,
@@ -198,7 +210,7 @@ def semantic_search(
     try:
         records = chroma_index.candidates(
             directory, snapshot, filters, query_vector, limit, clause_number,
-            exact_only=clause is not None and not words,
+            exact_only=clause is not None and not words, hints=evidence.hints,
         )
     except chroma_index.ChromaUnavailable as error:
         LOG.warning("ChromaDB недоступна, поиск через JSONL v2: %s", error)
@@ -216,13 +228,14 @@ def semantic_search(
             same_clause = clause is not None and source.get("clause_number") == clause_number
             if clause and not words and not same_clause:
                 continue
+            coverage = evidence.coverage(passage)
+            if not same_clause and not coverage:
+                continue
             similarity = float(sum(left * right for left, right in zip(query_vector, vector)))
             tokens = _tokens(passage)
             overlap = len(terms.intersection(tokens)) / len(terms) if terms else 0.0
             exact = phrase and phrase in " " + " ".join(tokens) + " "
-            if not same_clause and similarity < 0.12 and overlap < 0.5:
-                continue
-            score = 0.5 * similarity + 0.3 * overlap + (0.2 if exact else 0.0)
+            score = 0.4 * similarity + 0.2 * coverage + 0.2 * overlap + (0.2 if exact else 0.0)
             if same_clause:
                 score = 0.55 + 0.45 * score
             yield {"text": passage, "source": {"clause_number": None, "source_url": None, **source},

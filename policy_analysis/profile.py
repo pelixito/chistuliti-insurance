@@ -4,6 +4,7 @@ import json
 import re
 
 from .agent.gigachat import HumanMessage, SystemMessage
+from .agent.audit_topics import find_topics, topic_rows
 from .agent.card_gaps import explicit_policy_gaps, kasko_card_gaps
 from .agent.card_sources import card_sources, expand_sources, medical_records
 from .agent.acceptance import DATE_HINT, date_condition
@@ -609,6 +610,8 @@ def profile(policy, rules, model, *, audit_enabled=True):
     product, product_notice = product_scope(policy)
     paired_documents = rules is not None and product in ("kasko", "osago", "dms")
     audit = paired_documents and audit_enabled
+    topics = find_topics(product, policy, rules) if audit_enabled else {}
+    audit_info = {"audit_topics": topic_rows(topics, policy, rules)} if topics else {}
     field_labels = _MEDICAL_FIELDS if product == "dms" else _FIELDS
     risk_labels = _MEDICAL_RISKS if product == "dms" else _RISKS
     retrieved = {}
@@ -636,6 +639,17 @@ def profile(policy, rules, model, *, audit_enabled=True):
         paired = priority.get(kind, {})
         selected = _profile_fragments(document, kind, matches, labels, product, audit=paired_documents,
                                       priority=paired, records=records if kind == "policy" else ())
+        # Тематическая выдача дополняет прямые ссылки, не вытесняя их.
+        topic_indices = {indices[kind] for indices in topics.values() if kind in indices}
+        budget = 3200
+        for indices in topics.values():
+            index = indices.get(kind)
+            if index is None or index in selected:
+                continue
+            fragment = document.clause_fragments[index]
+            if len(fragment.text) <= budget:
+                selected[index] = fragment
+                budget -= len(fragment.text)
         if schedule:
             # Убираем нерелевантные совпадения, в том числе согласия на обработку данных.
             selected = {i: f for i, f in selected.items() if i in paired or
@@ -649,7 +663,7 @@ def profile(policy, rules, model, *, audit_enabled=True):
                 record = records[original_index]
                 explicit_fields.append({"label": record["label"], "value": record["value"],
                                         "citations": [{"index": index, "quote": record["quote"]}]})
-            if original_index in matches or original_index in paired:
+            if original_index in matches or original_index in paired or original_index in topic_indices:
                 review_indices.add(index)
     if not fragments:
         return missing
@@ -661,10 +675,16 @@ def profile(policy, rules, model, *, audit_enabled=True):
     ]}
     instruction = (_INSTRUCTIONS + (_GAP_INSTRUCTIONS if audit else "")
                    + GUIDANCE.get(product, "") + (_MEDICAL_SOURCES if product == "dms" else ""))
+    if audit:
+        instruction += """
+По каждой из перечисленных тем проверь, различаются ли условия документов. Тема поиска не доказывает
+ни покрытие, ни пробел. Дай короткое объяснение простыми словами: что ограничено и что уточнить.
+Не додумывай условия по одному упоминанию. Показывай только доказанные различия.
+Темы: """ + ", ".join(topics)
     draft = _card_draft(model, instruction, payload, review_indices)
     if draft is None:
         if schedule and (table_card := partial_table(schedule, policy, rules, audit=audit)):
-            return table_card
+            return {**table_card, **audit_info}
         return {**missing, "status": "error", "retryable": True,
                 "message": "Модель не вернула карточку в нужном формате. Повторите проверку."}
     proposed = expand_sources(draft.get("fields"), references)
@@ -676,6 +696,7 @@ def profile(policy, rules, model, *, audit_enabled=True):
     suggestions = list(_document_hints(policy, rules, sources, fragments, product_notice))
     hints = _rows(suggestions, ("Что уточнить",), sources, fragments)
     gaps = []
+    incomplete_audit = False
     if audit:
         # If a signposted override fell outside the context budget, the comparison is incomplete.
         policy_passages = {fragment.text for index, fragment in fragments.items() if sources[index][1] == "policy"}
@@ -687,6 +708,8 @@ def profile(policy, rules, model, *, audit_enabled=True):
                 gaps = kasko_card_gaps(policy, rules, gaps)
                 if schedule:
                     gaps.extend(schedule_gaps(schedule, policy, rules))
+        else:
+            incomplete_audit = True
     if product in ("kasko", "dms", "osago"):
         for gap in explicit_policy_gaps(policy):
             if not any(gap["citations"][0]["quote"] in c["quote"] for row in gaps for c in row["citations"]):
@@ -734,6 +757,8 @@ def profile(policy, rules, model, *, audit_enabled=True):
         return missing
     return {
         "status": "ok",
+        **audit_info,
+        **({"partial": True, "rules_notice": "Не все особые условия удалось сопоставить с правилами."} if incomplete_audit else {}),
         "fields": [row for key, row in field_rows.items() if key in approved],
         "risks": [row for key, row in risk_rows.items() if key in approved],
     }

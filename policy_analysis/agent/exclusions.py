@@ -12,6 +12,10 @@ from .card_sources import _PERSONAL_DATA, _PRIVATE
 
 _NEGATIVE = re.compile(
     r"\b(?:не (?:явля(?:ется|ются)|призна[её]тся|признаются) страхов\w+ (?:рисками и страхов\w+ )?случа\w+"
+    r"|страховщик не (?:возмещает|покрывает|оплачивает)"
+    r"|(?:страхование|страховое покрытие|действие полиса) не распространяется на"
+    r"|из (?:страхового )?покрытия исключа(?:ется|ются)"
+    r"|страхов\w+ случа\w+ не явля(?:ется|ются)"
     r"|не относ(?:ится|ятся) к страховому риску|не подлеж(?:ит|ат) возмещению"
     r"|не (?:возмеща|покрыва|оплачива|оказыва)(?:ется|ются)"
     r"|программа дмс не включает (?:следующие )?(?:медицинские )?услуги"
@@ -27,6 +31,19 @@ _MARKER = re.compile(r"(?<=[:;.])\s+(" + _BULLET.pattern + ")")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?!(?:Кроме|Однако|За исключением|Данное исключение)\b)(?=[А-ЯЁ])")
 _FOOTNOTE = re.compile(r"(?m)^\s*\d+\s+(?=[А-ЯЁ])")
 _ABBR = re.compile(r"\b(?:в т\.\s*ч\.|и т\.\s*п\.|в п\.\s*п\.)")
+
+
+_OVERVIEW = re.compile(
+    r"(?:какие (?:есть )?(?:страховые )?исключения|какие исключения есть|есть ли исключения"
+    r"|(?:покажи(?:те)?|перечисли(?:те)?|назови(?:те)?) (?:все )?исключения"
+    r"|исключения|что (?:страховка )?не покрывает(?:ся)?|что не входит в покрытие)"
+    r"(?: (?:по|в) (?:моему |этом |данному )?(?:полис[уе]|договор[уе]|правилах|правилам))?[.!?]*",
+    re.I,
+)
+
+
+def is_exclusion_overview(question):
+    return bool(_OVERVIEW.fullmatch(" ".join(question.split())))
 
 
 def _text(raw):
@@ -181,3 +198,35 @@ def extract_exclusions(policy, rules=None):
                 continue
             unique.setdefault(_condition(row), row)
     return list(unique.values())
+
+
+def exclusion_overview(policy, rules, *, source_heading, notice=""):
+    """Build the overview from direct PDF excerpts, without inferring the outcome of an event."""
+    rows = extract_exclusions(policy, rules)
+    if not rows:
+        message = "В доступных документах не удалось выделить явные исключения."
+        if notice:
+            message += " " + notice
+        return {"status": "insufficient_evidence", "verdict": None, "message": message, "exclusion_sources": []}
+
+    sections = ["В документах найдены следующие исключения."]
+    if notice:
+        sections.append(notice)
+    citations = []
+    exclusion_sources = []
+    for kind, heading in (("policy", source_heading), ("rules", "В связанных правилах")):
+        lines = []
+        for row in rows:
+            if row["citations"][0]["source"]["document_kind"] != kind:
+                continue
+            lines.append("- " + row["text"])
+            source_indices = []
+            for citation in row["citations"]:
+                if citation not in citations:
+                    citations.append(citation)
+                source_indices.append(citations.index(citation))
+            exclusion_sources.append(source_indices)
+        if lines:
+            sections.append(heading + "\n" + "\n".join(lines))
+    return {"status": "answered", "verdict": None, "message": "\n\n".join(sections),
+            "citations": citations, "exclusion_sources": exclusion_sources}

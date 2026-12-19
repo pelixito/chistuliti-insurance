@@ -34,6 +34,29 @@ class Exclusions(unittest.TestCase):
                 self.assertEqual(src["source_file"], doc.source)
                 self.assertIn(c["quote"], doc.pages[src["page"] - 1].text)
 
+    def test_common_exclusion_phrasings_keep_exceptions_and_real_evidence(self):
+        policy = policy_with_pages("1. Страховщик не возмещает ущерб из-за износа.",
+                                   "2. Страхование не распространяется на перевозку грузов, кроме личных вещей.",
+                                   "3. Из страхового покрытия исключаются гонки.",
+                                   "4. Страховым случаем не является поломка двигателя.",
+                                   "5. Действие скидки не распространяется на новый договор.",
+                                   "6. Из покрытия могут исключаться повреждения крыши.")
+        rows = extract_exclusions(policy)
+        self.assertEqual(len(rows), 4)
+        self.assertIn("кроме личных вещей", rows[1]["text"])
+        self.assert_grounded(rows, policy)
+
+    def test_missing_rules_audit_can_explain_next_step_without_model(self):
+        from unittest.mock import patch
+        from policy_analysis.analysis import analyze
+        policy = policy_with_pages("1. Полис КАСКО.", "2. Страховой риск «Град» не выбран.")
+        with patch("policy_analysis.analysis.read_uploaded_policy", return_value=policy), patch(
+                "policy_analysis.analysis.read_linked_rules", return_value=None):
+            result = analyze({"mode": "profile", "audit_view": True}, lambda: self.fail("Модель не нужна"))
+        self.assertEqual(result["audit_status"], "missing_rules")
+        self.assertEqual(result["risks"][0]["label"], "Пробел покрытия")
+        self.assert_grounded([{"text": row["value"], "citations": row["citations"]} for row in result["risks"]], policy)
+
     def test_explicit_and_reference_only(self):
         item = "5.1. Не возмещаются повреждения при гонках, кроме тренировок."
         policy = policy_with_pages(item, "5.2. Не являются страховыми случаями события, указанные в п.4 Правил.",

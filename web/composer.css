@@ -1,0 +1,130 @@
+.composer-menu {
+  position: relative;
+}
+
+.composer-menu summary {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--canvas);
+  color: var(--accent-dark);
+  font-size: 13px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.composer-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.composer-menu summary:hover,
+.composer-menu[open] summary {
+  background: var(--control-surface);
+}
+
+.composer-menu-content {
+  position: absolute;
+  z-index: 3;
+  inset-block-end: calc(100% + 6px);
+  inset-inline-start: 0;
+  display: grid;
+  gap: 5px;
+  width: max-content;
+  max-width: min(280px, 85vw);
+  padding: 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 10px;
+  background: var(--canvas);
+  box-shadow: 0 6px 18px #0002;
+}
+
+.composer-menu-content .question-suggestions,
+.composer-menu-content .analysis-actions {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+
+.composer-menu-content button {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.clarification-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.clarification-form textarea {
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.clarification-form button {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: var(--control-surface);
+  color: var(--accent-dark);
+  font-weight: 600;
+}
+
+@media (min-width: 801px) {
+  #composer-more .composer-menu-content {
+    inset-inline: auto 0;
+  }
+}
+
+@media (max-width: 800px) {
+  .composer-menu summary,
+  .clarification-form button {
+    min-height: 44px;
+  }
+
+  #analysis-actions {
+    position: relative;
+    gap: 6px;
+  }
+
+  .composer-menu { position: static; }
+  .composer-menu summary, #analysis-actions > button {
+    min-height: 40px;
+    padding: 6px 9px;
+  }
+
+  .composer-menu-content {
+    width: 100%;
+    max-width: none;
+    max-height: 38dvh;
+    overflow-y: auto;
+  }
+}
+
+
+#analysis-actions #check-gaps {
+  background: var(--control-surface);
+  border-color: var(--control-border);
+  font-weight: 650;
+}
+.composer-menu-content { max-height: 40dvh; overflow-y: auto; }
+@media (max-width: 480px) {
+  .chat-footer { max-height: 62dvh; overflow-y: auto; }
+  .chat-footer:has(.composer-menu[open]) { overflow: visible; }
+  #analysis-actions > button:not([hidden]), .composer-menu { flex: 1 1 42%; }
+  .composer-menu summary { justify-content: center; }
+  .clarification-form textarea { flex-basis: 100%; max-height: 12dvh; }
+}
