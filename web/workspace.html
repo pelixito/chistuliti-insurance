@@ -102,6 +102,7 @@
               <svg aria-hidden="true"><use href="#file"/></svg>
               Загрузить полис
             </button>
+            <a href="demo.html#trial">Попробовать на примере</a>
             <p class="card-caption" id="upload-hint">PDF до 25 МБ · можно перетащить на кнопку</p>
             <p class="file-error" id="file-error" role="alert" hidden></p>
           </div>
@@ -151,7 +152,7 @@
             <a href="http://127.0.0.1:8765/workspace.html" target="_blank" rel="noopener">Открыть чат с документом</a>
             <p>Чат работает через локальный сервер. Добавьте PDF на странице приложения, чтобы задать вопрос.</p>
           </div>
-          <p class="privacy"><svg><use href="#lock"/></svg><span id="privacy-text">Файлы хранятся в аккаунте на локальном сервере.</span></p>
+          <p class="privacy"><svg><use href="#lock"/></svg><span id="privacy-text">Используйте только обезличенные PDF. Документы хранятся на сервере.</span></p>
           <p class="storage-notice" id="storage-notice" role="status" hidden></p>
         </div>
       </footer>
@@ -187,18 +188,20 @@
     <form id="auth-form">
       <a href="index.html" class="brand"><img class="brand-mark" src="assets/brand.svg?v=3" width="40" height="40" alt="">Обломис</a>
       <h2 id="auth-title">Вход</h2>
+      <p>Для демонстрации используйте вымышленный логин и отдельный пароль. Загружайте только обезличенные документы.</p>
       <label for="auth-login">Логин</label>
       <input id="auth-login" minlength="3" maxlength="45" autocomplete="username" required autofocus>
       <label for="auth-password">Пароль</label>
       <input id="auth-password" type="password" minlength="8" maxlength="256" autocomplete="current-password" required>
       <p id="auth-error" role="alert"></p>
       <button class="primary dialog-submit" id="auth-submit" type="submit">Войти</button>
+      <a href="demo.html#trial">Войти в пробный аккаунт</a>
       <button class="dialog-submit" id="auth-switch" type="button">Нет аккаунта? Зарегистрироваться</button>
     </form>
   </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">
     <div class="dialog-heading"><h2 id="account-title">Личный кабинет</h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
-    <p>Ваши чаты и документы сохраняются в аккаунте на этом компьютере.</p>
+    <p>Ваши чаты и документы сохраняются в аккаунте на сервере.</p>
     <button class="primary dialog-submit" id="logout" type="button">Выйти</button>
   </dialog>
 

@@ -102,6 +102,8 @@ def review(text, factory):
         raise RequestError(400, "Введите текст договора.")
     if len(text) > 50000:
         raise RequestError(413, "За один раз можно проверить до 50 000 символов.")
+    if not re.search(r"\b(?:договор|сторон|обязательств|оплат|услуг|соглашени|страхов|полис|каско|аренд|заказчик|исполнитель|поставщик|продавец|покупатель)", text, re.I):
+        raise RequestError(400, "Не найдены признаки договора. Проверьте текст перед отправкой.")
     model = factory()
     try:
         answer = model.invoke([SystemMessage(PROMPT), HumanMessage(text)]).content.strip()
@@ -165,7 +167,7 @@ def import_file(payload):
     if not isinstance(name, str) or not isinstance(encoded, str):
         raise RequestError(400, "Выберите файл DOCX или PDF.")
     if name.lower().endswith(".pdf"):
-        pdf = read_uploaded_policy({"filename": name, "pdf_base64": encoded})
+        pdf = read_uploaded_policy({"filename": name, "pdf_base64": encoded}, insurance=False)
         blocks = [Block(runs=[Run(text=line)]) for page in pdf.pages for line in page.text.splitlines()]
     elif name.lower().endswith(".docx"):
         try:

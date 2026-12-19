@@ -45,13 +45,15 @@ class WorkspaceTests(unittest.TestCase):
         self.cookie_a, self.context_a = self.register("account-a")
         self.cookie_b, self.context_b = self.register("account-b")
 
-    def request(self, path, body=None, cookie="", context=""):
+    def request(self, path, body=None, cookie="", context="", *, public_host=None, origin=None):
         payload = b"" if body is None else json.dumps(body).encode()
         method = "GET" if body is None else "POST"
-        headers = [f"{method} {path} HTTP/1.0", "Host: localhost:8765", "Content-Type: application/json",
+        headers = [f"{method} {path} HTTP/1.0", f"Host: {public_host or 'localhost:8765'}", "Content-Type: application/json",
                    f"Content-Length: {len(payload)}", f"Cookie: {cookie}", f"X-Workspace-Session: {context}"]
+        if origin:
+            headers.append("Origin: " + origin)
         connection = Connection(("\r\n".join(headers) + "\r\n\r\n").encode() + payload)
-        self.handler(connection, ("127.0.0.1", 0), SimpleNamespace(server_port=8765))
+        self.handler(connection, ("127.0.0.1", 0), SimpleNamespace(server_port=8765, public_host=public_host))
         response, _, content = connection.output.getvalue().partition(b"\r\n\r\n")
         return int(response.split()[1]), response.decode().splitlines(), json.loads(content)
 
@@ -99,6 +101,73 @@ class WorkspaceTests(unittest.TestCase):
                                           self.cookie_a, self.context_a)[0], 200)
         summaries = self.request("/api/workspace", cookie=self.cookie_a, context=self.context_a)[2]["policies"]
         self.assertEqual({row["id"]: row["autoName"] for row in summaries}, {"manual": False, "old": None})
+
+    def test_busy_analysis_rejects_third_request_and_releases_slots(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier, Event
+
+        ready = Barrier(3, timeout=5)
+        release = Event()
+
+        def run(*args):
+            ready.wait()
+            release.wait(5)
+            return {"status": "ok"}
+
+        def request():
+            return self.request("/api/analyze", {}, self.cookie_a, self.context_a)[0]
+
+        with patch("policy_analysis.web.analyze", side_effect=run), ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(request) for _ in range(2)]
+            try:
+                ready.wait()
+                self.assertEqual(request(), 429)
+            finally:
+                release.set()
+            self.assertEqual([job.result() for job in jobs], [200, 200])
+        with patch("policy_analysis.web.analyze", return_value={"status": "ok"}):
+            self.assertEqual(request(), 200)
+
+    def test_tunnel_requires_https_origin_and_sets_secure_cookie(self):
+        data = {"login": "guest-tunnel", "password": "test-me-only"}
+        for origin in (None, "http://demo.example", "https://other.example"):
+            status, _, _ = self.request("/api/register", data, public_host="demo.example", origin=origin)
+            self.assertEqual(status, 403)
+        status, headers, _ = self.request("/api/register", data, public_host="demo.example",
+                                          origin="https://demo.example")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(h.startswith("Set-Cookie:") and "; Secure" in h for h in headers))
+
+    def test_preview_does_not_consume_analysis_limit(self):
+        page = SimpleNamespace(text="Полис КАСКО")
+        with patch("policy_analysis.web.read_uploaded_policy", return_value=SimpleNamespace(pages=[page])):
+            for _ in range(14):
+                self.assertEqual(self.request("/api/page-text", {"page": 1}, self.cookie_a, self.context_a)[0], 200)
+        with patch("policy_analysis.web.analyze", return_value={"status": "ok"}):
+            for _ in range(12):
+                self.assertEqual(self.request("/api/analyze", {}, self.cookie_a, self.context_a)[0], 200)
+            self.assertEqual(self.request("/api/analyze", {}, self.cookie_a, self.context_a)[0], 429)
+            self.assertEqual(self.request("/api/analyze", {}, self.cookie_b, self.context_b)[0], 200)
+
+    def test_unrelated_pdf_stops_before_model(self):
+        page = SimpleNamespace(text="Математика. Квадратные уравнения и теорема Виета.")
+        with patch("policy_analysis.analysis.read_policy_pdf_bytes", return_value=SimpleNamespace(pages=[page])):
+            with patch("policy_analysis.web.create_model") as create:
+                data = {"filename": "book.pdf", "pdf_base64": "YWJj", "mode": "profile"}
+                status, _, body = self.request("/api/analyze", data, self.cookie_a, self.context_a)
+                self.assertEqual(status, 400)
+                self.assertIn("страхового документа", body["message"])
+                create.assert_not_called()
+
+    def test_model_window_expires(self):
+        from policy_analysis.web import ModelBudget
+        budget = ModelBudget(1)
+        with patch("policy_analysis.web.monotonic", side_effect=[0, 59, 60]):
+            budget.reserve()
+            with self.assertRaises(RequestError) as error:
+                budget.reserve()
+            self.assertEqual(error.exception.status, 429)
+            budget.reserve()
 
     def test_analysis_requires_session_and_rejects_stale_context(self):
         self.assertEqual(self.request("/api/analyze", {"facts": "Что такое КАСКО?"})[0], 401)
