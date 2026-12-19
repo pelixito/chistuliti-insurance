@@ -102,7 +102,7 @@ def _hits(ids, documents, metadatas, embeddings):
         yield key, (text, source, vector)
 
 
-def candidates(directory, snapshot, filters, vector, limit, clause_number, *, exact_only):
+def candidates(directory, snapshot, filters, vector, limit, clause_number, *, exact_only, hints=()):
     """Совместить векторных кандидатов с полным набором точных пунктов."""
     if not (directory / _DIRECTORY).is_dir():
         return None
@@ -121,6 +121,12 @@ def candidates(directory, snapshot, filters, vector, limit, clause_number, *, ex
             )
             records.update(_hits(result["ids"][0], result["documents"][0],
                                  result["metadatas"][0], result["embeddings"][0]))
+        if hints:
+            # Вектор короткого запроса может не включать официальную формулировку.
+            result = collection.get(where=_where(filters), limit=256, include=include,
+                                    where_document={"$or": [{"$contains": word} for word in hints]})
+            records.update(_hits(result["ids"], result["documents"],
+                                 result["metadatas"], result["embeddings"]))
         if clause_number is not None:
             result = collection.get(where=_where({**filters, "clause_number": clause_number}),
                                     include=include)
