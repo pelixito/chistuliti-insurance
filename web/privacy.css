@@ -1,0 +1,47 @@
+dialog.privacy-review {
+  width: min(810px, calc(100% - 24px));
+  max-height: 94dvh;
+  padding: clamp(14px, 3vw, 28px);
+  font-size: 15px;
+}
+.privacy-review[open] { display: flex; flex-direction: column; gap: 12px; }
+.privacy-review :is(.pr-top, .pr-nav, form, .pr-bottom, .pr-tags) {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.privacy-review .pr-top { justify-content: space-between; }
+.privacy-review h2 { margin: 0; font-size: clamp(20px, 4vw, 25px); }
+.privacy-review p, .pr-count { margin: 0; color: var(--muted); line-height: 1.45; }
+.privacy-review button:not(.primary) {
+  border: 0; border-radius: 9px; background: var(--control-surface); color: var(--accent-dark);
+  font-weight: 600; padding: 8px 13px; min-height: 40px; font-size: 14px;
+}
+.privacy-review button:not(.primary):enabled:hover { background: var(--control-hover); }
+.privacy-review button:disabled { opacity: .5; cursor: default; }
+.privacy-review .pr-top button, .privacy-review .pr-nav button:not(.pr-toggle) {
+  font-size: 23px; line-height: 1; width: 40px; padding: 0;
+}
+.privacy-review :is(select, input) { flex: 1; min-width: 0; width: auto; margin: 0; font-size: 15px; }
+.pr-text {
+  min-height: 115px; height: 36dvh; overflow: auto; overscroll-behavior: contain;
+  padding: 18px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--paper); line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere;
+  user-select: text; -webkit-user-select: text;
+}
+.pr-text mark {
+  background: var(--control-hover); color: var(--accent-dark); font-weight: 600;
+  font-size: .94em; padding: 2px 4px; border-radius: 5px;
+}
+.pr-text mark.pr-manual { background: #ffe6aa; color: #563c09; }
+.pr-count, .pr-note { font-size: 13px; }
+.pr-note { color: var(--error); }
+.pr-tags { max-height: 90px; overflow: auto; flex-shrink: 0; }
+.pr-tags button { max-width: 100%; overflow-wrap: anywhere; }
+.pr-tags:empty, .pr-note:empty { display: none; }
+.pr-bottom { justify-content: flex-end; border-top: 1px solid var(--border); padding-top: 14px; }
+@media (max-width: 560px) {
+  .privacy-review[open] { gap: 9px; }
+  .privacy-review .pr-toggle { width: 100%; }
+  .privacy-review .pr-text { padding: 12px; }
+  .privacy-review .pr-bottom button { flex-grow: 1; }
+  .privacy-review p { font-size: 14px; }
+}

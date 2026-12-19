@@ -13,13 +13,28 @@ from .paths import STATE_ROOT
 from .web import make_server
 
 
+def tunnel_path(root):
+    installed = shutil.which("cloudflared")
+    if installed:
+        return installed
+    local = root / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
+    if local.is_file() and os.access(local, os.X_OK):
+        return str(local)
+    raise SystemExit(f"Установите cloudflared в PATH или поместите программу в {local}.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env", type=Path, default=STATE_ROOT / ".env")
+    parser.add_argument("--share-examples", action="store_true",
+                        help="Разрешить публичный поиск по проверенной подборке примеров.")
     args = parser.parse_args()
     root = STATE_ROOT / ".data" / "defense"
     root.mkdir(parents=True, exist_ok=True)
-    tunnel = shutil.which("cloudflared") or str(root / "cloudflared")
+    tunnel = tunnel_path(root)
+    corpus = STATE_ROOT / ".data/public-corpus"
+    if corpus.is_dir():
+        os.environ.setdefault("INSURANCE_DOCUMENTS_ROOT", str(corpus))
     settings = dotenv_values(args.env, encoding="utf-8-sig")
     for option in ("GIGACHAT_SCOPE", "GIGACHAT_MODEL"):
         if settings.get(option):
@@ -28,12 +43,13 @@ def main():
     url_file.write_text("")
     with make_server(0, database_path=root / "accounts.sqlite3") as server:
         server.public_host = "pending.invalid"
+        server.share_examples = args.share_examples
         local = f"http://127.0.0.1:{server.server_port}"
         command = [tunnel, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", local]
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIGACHAT_")}
         worker = None
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, env=env) as process:
+                              text=True, encoding="utf-8", errors="replace", env=env) as process:
             try:
                 for line in process.stdout:
                     match = re.search(r"https://([a-z0-9-]+[.]trycloudflare[.]com)\b", line)

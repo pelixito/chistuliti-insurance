@@ -124,16 +124,12 @@ async function loadPolicyProfile(chat, audit = false) {
     const data = await pending.promise;
     if (audit || !data.audit_only) return data;
   }
-  const rules = chat.rulesDocuments?.[rulesId];
   const job = { file, rulesId };
   policyJobs.set(chat, job);
   refreshProfile();
   job.promise = (async () => {
-    const payload = {
-      mode: "profile", facts: "Карточка полиса", audit_view: audit,
-      filename: chat.fileName, pdf_base64: await encodePdf(file),
-    };
-    if (rules) payload.rules_document = { filename: rules.name, pdf_base64: await encodePdf(rules.file) };
+    const payload = await policyPayload(chat, {mode: "profile", audit_view: audit, facts: "Карточка полиса"});
+    payload.privacy = await reviewPrivacy(payload, workspaceContext);
     const response = await fetch("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Workspace-Session": workspaceContext },

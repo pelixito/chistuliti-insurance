@@ -555,11 +555,4 @@ dialog select { appearance: none; padding-right: 35px; background-image: url("da
   .keyboard-open .chat-footer { max-height: 65%; overflow: auto; }
 }
 
-.masthead .contracts-link { background: var(--control-surface); color: var(--accent-dark); text-decoration: none; }
-.masthead .contracts-link:hover { background: var(--control-hover); }
-.masthead .contracts-link svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.7; }
-@media (max-width: 650px) {
-  .contracts-link span { display: none; }
-  .masthead .contracts-link { padding-inline: 8px; }
-}
 @media (max-width: 410px) { .masthead .brand span { display: none; } }
