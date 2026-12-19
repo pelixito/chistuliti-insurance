@@ -467,7 +467,7 @@ dialog select { appearance: none; padding-right: 35px; background-image: url("da
     to { clip-path: inset(0); }
   }
 }
-.message.is-loading .bubble { color: var(--muted); border-inline-start: 3px solid var(--accent); }
+.message.is-loading .bubble { color: var(--muted); }
 .thinking-dots { display: inline-flex; gap: 4px; align-items: center; margin-inline-start: 8px; vertical-align: middle; }
 .thinking-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: thinking-pulse 1.2s ease-in-out infinite; }
 .thinking-dots span:nth-child(2) { animation-delay: .15s; }

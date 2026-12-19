@@ -207,7 +207,8 @@ function renderEventReport(bubble, message, chat) {
       || rulesUploads.has(chat.id) || deletingChats.has(chat.id)) return;
     byId("report-dialog").close();
     const facts = reportPlanFacts(report);
-    chat.messages.push({ role: "user", text: facts });
+    if (repeatedQuestion(chat, facts)) return;
+    chat.messages.push({ role: "user", text: facts, rulesId: chat.activeRulesId });
     void requestAnalysis(chat, { facts });
   });
   const print = create("button", "Печать / PDF");

@@ -7,6 +7,7 @@ from dataclasses import replace
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 import httpx
 
@@ -14,7 +15,7 @@ from .models import Policy
 from .paths import RESOURCE_ROOT
 from .pdf_ingestion import read_policy_pdf_bytes
 from .registry import (
-    _DATE, _normalize_edition, _editions, RegisteredDocument, document_identity, load_document, load_registry, normalize_insurer, regulation_references,
+    matches_rule_edition, _DATE, _normalize_edition, _editions, RegisteredDocument, document_identity, load_document, load_registry, normalize_insurer, regulation_references,
 )
 
 _REGISTRY = RESOURCE_ROOT / "examples" / "public-rules" / "registry.json"
@@ -170,3 +171,63 @@ def with_rule_links(result: dict, rules: Policy | None) -> dict:
             if source["document_kind"] == "rules" and source["document_id"] == rules.document_id:
                 source["pdf_url"] = rules.source_url
     return result
+
+
+# https://aslife.ru/about/information/ — даты редакций и ссылки из раскрытия страховщика.
+_ALFA_PATHS = {
+    "2024-01-17": "iblock/1d9/2je52x1fj7zaz7spnn4wrfezz3h8sjtz/document.pdf",
+    "2026-10-19": "196 от 19.10.2026 Прил = Правила ДКМС и страхования от НСиБ .pdf",
+    "2026-11-30": "Правила ДКМС и страхования от НСиБ_мед. прогр_5_03122026.pdf",
+}
+_ALFA_TITLE = "добровольного комплексного медицинского страхования и страхования от несчастных случаев и болезней"
+
+
+def alfa_edition(policy):
+    if document_identity(policy) != ({"dms"}, {"альфастрахование-жизнь"}):
+        return None
+    text = " ".join(" ".join(page.text for page in policy.pages).lower().split())
+    if not re.search(r"\bправил(?:а|ами|ам|ах)? " + _ALFA_TITLE, text):
+        return None
+    if re.search(r"\b(?:не применя|не действу|вместо|утративш|в отступление)", text):
+        return None
+    references = re.findall(_ALFA_TITLE + r'[»"]?\s*(?:\(?в )?(?:редакци[ия]\s*)?(?:от\s*)?(' + _DATE + ')', text)
+    try:
+        dates = {_normalize_edition(raw) for raw in references}
+        if len(dates) == 1 and dates == _editions(text):
+            version = dates.pop()
+            return version if version in _ALFA_PATHS else None
+        if not references and not _editions(text) and re.search(
+                _ALFA_TITLE + r'[»"]?\s+' + _AS_OF.pattern, text):
+            signed = {_normalize_edition(raw) for raw in _SIGNED.findall(text)}
+            if len(signed) == 1:
+                day = signed.pop()
+                # Пограничные даты в каталоге пересекаются. На них редакцию не угадываем.
+                if "2024-01-21" <= day < "2026-10-19":
+                    return "2024-01-17"
+                if "2026-10-19" < day < "2026-11-30":
+                    return "2026-10-19"
+                if "2026-11-30" < day <= "2026-12-19":
+                    return "2026-11-30"
+    except ValueError:
+        return None
+    return None
+
+
+@lru_cache(maxsize=3)
+def alfa_rules(edition):
+    """Загружаем только фиксированный адрес издателя, без данных полиса и переходов."""
+
+    source = "https://aslife.ru/api/media/disclosure/documents/" + quote(_ALFA_PATHS[edition])
+    with httpx.stream("GET", source, follow_redirects=False, timeout=5) as response:
+        response.raise_for_status()
+        data = bytearray()
+        for block in response.iter_bytes():
+            if len(data) + len(block) > _MAX_BYTES:
+                raise ValueError("Превышен размер правил.")
+            data.extend(block)
+    rules = read_policy_pdf_bytes(bytes(data), f"Правила ДМС АльфаСтрахование-Жизнь {edition}.pdf")
+    title = " ".join(rules.pages[0].text.lower().split())
+    if ("правила " + _ALFA_TITLE not in title or "альфастрахование-жизнь" not in normalize_insurer(title)
+            or not matches_rule_edition(rules, edition)):
+        raise ValueError("Не удалось подтвердить редакцию правил ДМС.")
+    return replace(rules, source_url=source)

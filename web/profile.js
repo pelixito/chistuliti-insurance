@@ -69,7 +69,7 @@ function renderPreview(chat) {
     const {gaps, notice} = auditSummary(data);
     title.textContent = gaps.length ? "Возможные пробелы · " + gaps.length :
       data.partial || data.audit_status !== "paired" ? "Проверка по документу" : "Полис и правила проверены";
-    description.textContent = data.audit_status === "missing_rules"
+    description.textContent = gaps.length ? gapSummary(gaps) : data.audit_status === "missing_rules"
       ? "Правила не подтверждены. Явных исключений в полисе найдено: " + (data.exclusions?.length ?? 0) + "."
       : notice;
   }
@@ -333,6 +333,11 @@ function policyOverview({ chat, data }) {
   return section;
 }
 
+function gapSummary(gaps) {
+  const points = [...new Set(gaps.map(gap => gap.value?.trim()).filter(Boolean))];
+  return points.slice(0, 3).map(point => point.split(/(?<=[.!?])\s+(?=[А-ЯЁ])/u)[0]).join(" ");
+}
+
 function auditSummary(data) {
   const gaps = data.risks.filter(row => row.label === "Пробел покрытия" && row.citations?.length);
   const notices = {
@@ -354,6 +359,7 @@ function renderAudit(chat, data, body) {
   const section = create("section", "", "policy-risks");
   section.append(create("h3", gaps.length ? "Возможные пробелы · " + gaps.length : "Результат проверки"),
     create("p", notice));
+  if (gaps.length) section.append(create("p", gapSummary(gaps)));
   if (data.rules_notice) section.append(create("p", data.rules_notice, "policy-muted"));
   if (data.public_rules?.pdf_url) {
     const rules = create("button", "Открыть правила · " + data.public_rules.name, "citation-source");

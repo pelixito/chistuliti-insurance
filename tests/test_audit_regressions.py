@@ -73,6 +73,14 @@ class WorkspaceTests(unittest.TestCase):
         file = {"type": "application/pdf", "__pdfBlob": base64.b64encode(buffer.getvalue()).decode()}
         return {"id": "sample", "name": "Полис", "category": "КАСКО", "file": file}
 
+    def test_unreadable_pdf_is_rejected_before_chat(self):
+        body = {"filename": "blank.pdf", "pdf_base64": self.chat()["file"]["__pdfBlob"]}
+        status, _, result = self.request("/api/validate-pdf", body, self.cookie_a, self.context_a)
+        self.assertEqual(status, 400)
+        self.assertIn("PDF", result["message"])
+        self.assertNotRegex(result["message"], "Poppler|Tesseract")
+        self.model.invoke.assert_not_called()
+
     def test_old_tab_cannot_write_policy_using_new_accounts_cookie(self):
         policy = {"kind": "policies", "entry": self.chat()}
         self.assertEqual(self.request("/api/workspace", policy, self.cookie_a, self.context_a)[0], 200)

@@ -43,3 +43,31 @@ window.addEventListener("resize", scheduleDrive);
 window.addEventListener("pageshow", scheduleDrive);
 reducedMotion.addEventListener("change", scheduleDrive);
 scheduleDrive();
+
+const accountActions = document.querySelector(".masthead-actions");
+const guestActions = accountActions.cloneNode(true);
+let sessionRequest = 0;
+async function refreshAccount() {
+  const request = ++sessionRequest;
+  try {
+    const response = await fetch("/api/session", {cache: "no-store"});
+    if (!response.ok) return;
+    const {login} = await response.json();
+    if (request !== sessionRequest) return;
+    if (!login) {
+      accountActions.replaceChildren(...guestActions.cloneNode(true).children);
+      return;
+    }
+    const link = document.createElement("a");
+    link.className = "home-button solid";
+    link.href = "workspace.html";
+    link.textContent = login;
+    link.title = "Открыть личный кабинет";
+    accountActions.replaceChildren(link);
+  } catch { /* Ссылки остаются доступны при отсутствии связи. */ }
+}
+window.addEventListener("pageshow", refreshAccount);
+window.addEventListener("focus", refreshAccount);
+window.addEventListener("storage", event => {
+  if (event.key === "insurance-workspace-session") refreshAccount();
+});

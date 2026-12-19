@@ -65,6 +65,7 @@ const previousGreetings = [
 ];
 const chats = new Map();
 const loadedChats = new WeakSet();
+const unreadableFiles = new WeakMap();
 const savedAttachments = new WeakMap();
 let openSequence = 0;
 const openFolders = new Set([generalFolder, "КАСКО"]);
@@ -112,7 +113,7 @@ async function api(path, body) {
   }
   const response = await fetch(path, options);
   const data = await response.json();
-  if (!response.ok) throw new Error(data.message || "Ошибка сервера.");
+  if (!response.ok) throw Object.assign(new Error(data.message || "Ошибка сервера."), {status: response.status});
   return data;
 }
 
@@ -168,6 +169,8 @@ async function restoreWorkspace() {
     renderFolders();
     updateChatHeader();
     renderChat();
+    const previous = chats.get(tabState("active"));
+    if (previous) await openChat(previous);
   } catch { showStorageNotice(); }
 }
 
@@ -323,6 +326,7 @@ byId("delete-chat").addEventListener("click", async () => {
     renderChat();
     return;
   }
+  tabState("draft:" + chat.id, "");
   chats.delete(chat.id);
   if (currentChat?.id === chat.id) {
     activate(null);
@@ -431,7 +435,17 @@ function greeting() {
   return connectedMode ? connectedPdfGreeting : offlinePdfGreeting;
 }
 
+function tabState(name, value) {
+  const key = "workspace:" + workspaceContext + ":" + name;
+  try {
+    if (value === undefined) return sessionStorage.getItem(key);
+    if (value) sessionStorage.setItem(key, value);
+    else sessionStorage.removeItem(key);
+  } catch { return null; }
+}
+
 function activate(chat) {
+  tabState("active", chat?.id ?? "");
   currentChat = chat;
   if (chat) {
     category = chat.category;
@@ -449,7 +463,7 @@ function activate(chat) {
   fileError.hidden = true;
   rulesFileNotice.textContent = "";
   rulesFileNotice.hidden = true;
-  question.value = "";
+  question.value = chat ? tabState("draft:" + chat.id) || "" : "";
   question.setCustomValidity("");
   renderChat();
   updateComposer();
@@ -462,6 +476,15 @@ async function openChat(chat) {
     try {
       const loaded = deserialize(await api("/api/workspace?chat=" + encodeURIComponent(chat.id)));
       if (sequence !== openSequence) return;
+      if (loaded.file && !loaded.policyProfile && !loaded.auditPreview) {
+        try {
+          await checkReadable(loaded.file, loaded.fileName);
+        } catch (error) {
+          if (error.status !== 400) throw error;
+          unreadableFiles.set(loaded.file, error.message);
+        }
+        if (sequence !== openSequence) return;
+      }
       Object.assign(chat, loaded);
       if (chat.fileName) applyPdfChatName(chat, chat.fileName);
       loadedChats.add(chat);
@@ -569,12 +592,24 @@ function scenarioHistory(chat, kind) {
     message.scenarioRules === (chat.activeRulesId ?? null)).flatMap(message => message.scenarioExamples);
 }
 
-function requestScenarios(kind) {
+function repeatedQuestion(chat, text) {
+  const last = chat.messages.at(-1);
+  const previous = chat.messages.at(-2);
+  if (last?.role === "assistant" && last.text?.startsWith("Недостаточно данных") && (text === "Какие есть исключения?" || text.endsWith("Приведи пять примеров."))) return false;
+  if (chat.retryAnalysis || last?.role !== "assistant" || previous?.role !== "user" ||
+      previous.text.trim().toLowerCase() !== text.trim().toLowerCase() ||
+      (previous.rulesId ?? null) !== (chat.activeRulesId ?? null)) return false;
+  messages.lastElementChild?.scrollIntoView({block: "nearest"});
+  return true;
+}
+
+function requestScenarios(kind, more = false) {
   const chat = currentChat;
   if (!chat?.file || activeRequests.has(chat.id) || rulesUploads.has(chat.id) || deletingChats.has(chat.id)) return;
   const previous = scenarioHistory(chat, kind);
   const facts = kind === "excluded" ? "Что не покрывается? Приведи пять примеров." : "Что покрывается? Приведи пять примеров.";
-  chat.messages.push({role: "user", text: facts});
+  if (!more && repeatedQuestion(chat, facts)) return;
+  chat.messages.push({role: "user", text: facts, rulesId: chat.activeRulesId});
   return requestAnalysis(chat, {mode: "scenario_set", facts, scenario_kind: kind, previous_scenarios: previous.slice(-100)});
 }
 
@@ -629,7 +664,8 @@ function renderChat(fresh = false) {
   const busy = activeRequests.has(chat?.id);
   const displayed = busy ? [...history, { role: "assistant", text: chat?.file ? "Проверяю условия полиса" : "Готовлю ответ" }] : history;
   const general = connectedMode && chat?.category === generalFolder && !chat.file;
-  const canSend = Boolean(connectedMode && (chat?.file || general));
+  const fileProblem = unreadableFiles.get(chat?.file);
+  const canSend = Boolean(connectedMode && !fileProblem && (chat?.file || general));
   const uploading = rulesUploads.has(chat?.id);
   const deleting = deletingChats.has(chat?.id);
   renameChat.disabled = deleting;
@@ -678,11 +714,11 @@ function renderChat(fresh = false) {
         citationList(chat, message.citations, { numbered: message.numberedSources }));
       bubble.append(sources);
     }
-    if (message.scenarioExamples?.length && message === history.at(-1) && !busy &&
+    if (message.scenarioExamples?.length === 5 && message === history.at(-1) && !busy &&
         message.scenarioRules === (chat.activeRulesId ?? null)) {
       const more = create("button", "Показать ещё 5", "citation-source");
       more.type = "button";
-      more.addEventListener("click", () => requestScenarios(message.scenarioKind));
+      more.addEventListener("click", () => requestScenarios(message.scenarioKind, true));
       bubble.append(more);
     }
     if (fresh && message === history.at(-1)) bubble.classList.add("fresh-answer");
@@ -743,6 +779,8 @@ function renderChat(fresh = false) {
   privacyText.textContent = general ? "Сообщения отправляются в GigaChat. Не указывайте личные данные." : canSend
     ? "Для проверенных PDF замены применяются автоматически. Вопрос отправляется в GigaChat без повторного просмотра."
     : "Файлы сохраняются в вашем аккаунте на сервере.";
+  if (fileProblem) privacyText.textContent = fileProblem + " Откройте файл в заголовке чата, чтобы удалить его и загрузить новый.";
+  if (canSend) privacyText.textContent = "ИИ может ошибаться. Сверяйте ответы с документами. " + privacyText.textContent;
 }
 
 function encodePdf(file) {
@@ -780,8 +818,9 @@ function assistantReply(result, input) {
 async function sendQuestion(text) {
   const chat = currentChat;
   const cleaned = text.trim();
-  if (!cleaned || activeRequests.has(chat?.id) || rulesUploads.has(chat?.id) || deletingChats.has(chat?.id) || !connectedMode || !chat || (!chat.file && chat.category !== generalFolder)) return;
+  if (!cleaned || unreadableFiles.has(chat?.file) || activeRequests.has(chat?.id) || rulesUploads.has(chat?.id) || deletingChats.has(chat?.id) || !connectedMode || !chat || (!chat.file && chat.category !== generalFolder)) return;
   const pending = chat.pendingAnalysis;
+  if (!pending && repeatedQuestion(chat, cleaned)) return;
   const input = pending ? {
     ...pending.input,
     clarifications: [...(pending.input.clarifications || []), { question: pending.question, answer: cleaned }],
@@ -797,7 +836,8 @@ async function sendQuestion(text) {
     return;
   }
 
-  chat.messages.push({ role: "user", text: cleaned });
+  chat.messages.push({ role: "user", text: cleaned, rulesId: chat.activeRulesId });
+  tabState("draft:" + chat.id, "");
   question.value = "";
   updateComposer();
   delete chat.pendingAnalysis;
@@ -949,11 +989,13 @@ byId("show-exclusions").addEventListener("click", () => {
   const chat = currentChat;
   if (!chat?.file || activeRequests.has(chat.id) || rulesUploads.has(chat.id) || deletingChats.has(chat.id)) return;
   const facts = "Какие есть исключения?";
-  chat.messages.push({ role: "user", text: facts });
+  if (repeatedQuestion(chat, facts)) return;
+  chat.messages.push({ role: "user", text: facts, rulesId: chat.activeRulesId });
   void requestAnalysis(chat, { facts });
 });
 
 question.addEventListener("input", () => {
+  if (currentChat) tabState("draft:" + currentChat.id, question.value);
   question.setCustomValidity("");
   updateComposer();
 });
@@ -997,10 +1039,23 @@ async function validatePdf(file) {
   return "";
 }
 
+async function checkReadable(file, filename) {
+  return api("/api/validate-pdf", {filename, pdf_base64: await encodePdf(file)});
+}
+
 async function prepareFile(file) {
   if (!file || categoryDialog.open) return;
   fileError.hidden = true;
-  const error = await validatePdf(file);
+  const target = currentChat;
+  let error = await validatePdf(file);
+  if (!error && connectedMode) {
+    try {
+      await checkReadable(file, file.name);
+    } catch (reason) {
+      error = reason.name === "Error" ? reason.message : "Не удалось проверить PDF. Попробуйте ещё раз.";
+    }
+  }
+  if (target !== currentChat) return;
   if (error) {
     fileError.textContent = error;
     fileError.hidden = false;
@@ -1148,11 +1203,12 @@ document.addEventListener("pointerdown", event => {
 });
 
 byId("open-account").addEventListener("click", () => openAccountDialog(accountDialog));
-byId("open-settings").addEventListener("click", () => openAccountDialog(byId("settings-dialog")));
 byId("logout").addEventListener("click", async () => {
   await saveQueue;
   try {
     await api("/api/logout", {});
+    for (const id of chats.keys()) tabState("draft:" + id, "");
+    tabState("active", "");
     notifySessionChange();
     location.reload();
   } catch (error) { showStorageNotice(error.message); }
@@ -1188,7 +1244,8 @@ function openDocument(chat, source = {}, quote = "") {
       return;
     }
     const localRules = remote.origin === location.origin && /^\/api\/verified-rules\/[a-f0-9]{64}\.pdf$/.test(remote.pathname);
-    const publicRules = remote.origin === "https://raw.githubusercontent.com" && remote.pathname.endsWith(".pdf");
+    const publicRules = remote.pathname.endsWith(".pdf") && (remote.origin === "https://raw.githubusercontent.com" ||
+      (remote.origin === "https://aslife.ru" && remote.pathname.startsWith("/api/media/disclosure/documents/")));
     if ((!localRules && !publicRules) || remote.username || remote.password) return;
   }
   const rules = source.document_kind === "rules" ? chat.rulesDocuments?.[source.document_id] : null;
