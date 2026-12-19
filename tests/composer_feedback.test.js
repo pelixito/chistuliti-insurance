@@ -44,7 +44,9 @@ test("the exclusions shortcut sends a policy question and keeps the pending even
   const chat = { id: 1, file: {}, messages: [], pendingAnalysis };
   let click;
   const requests = [];
-  vm.runInNewContext(handler, {
+  const repeat = source.slice(source.indexOf("function repeatedQuestion"), source.indexOf("function requestScenarios"));
+  vm.runInNewContext(repeat + handler, {
+    messages: {},
     byId: () => ({ addEventListener: (_, listener) => { click = listener; } }),
     currentChat: chat,
     activeRequests: new Map(),
@@ -56,4 +58,10 @@ test("the exclusions shortcut sends a policy question and keeps the pending even
   assert.deepEqual(requests, [[chat, "Какие есть исключения?"]]);
   assert.deepEqual(chat.messages.map(({ text }) => text), ["Какие есть исключения?"]);
   assert.equal(chat.pendingAnalysis, pendingAnalysis);
+  chat.messages.push({role: "assistant", text: "Ответ"});
+  for (let i = 0; i < 10; i++) click();
+  assert.equal(requests.length, 1);
+  chat.messages.push({role: "user", text: "Другой вопрос"}, {role: "assistant", text: "Ответ"});
+  click();
+  assert.equal(requests.length, 2);
 });

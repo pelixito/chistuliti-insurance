@@ -410,3 +410,10 @@
 @media (max-width: 360px) {
   .home .header-inner .home-button { font-size: .8rem; padding-inline: 5px; }
 }
+.masthead-actions .home-button:only-child {
+  display: block;
+  max-width: min(42vw, 18rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

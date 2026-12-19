@@ -22,8 +22,7 @@ from .clause_references import extract_clause_fragments, table_ranges
 from .models import Policy, PolicyPage
 
 _DOWNLOAD_LIMIT = 32 * 1024 * 1024
-_SCAN_ERROR = ("Для сканов нужен читаемый PDF и локальные Poppler и Tesseract "
-               "с языками rus и eng. Попробуйте PDF с текстовым слоем.")
+_SCAN_ERROR = "Для сканов нужен чёткий снимок. Не удалось прочитать текст. Загрузите более чёткую копию или исходный PDF от страховщика."
 _page_cache: dict[str, tuple[float, tuple[PolicyPage, ...]]] = {}
 _cache_lock = Lock()
 

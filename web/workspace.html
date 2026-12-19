@@ -8,17 +8,17 @@
   <title>Мои полисы · Обломис</title>
   <link rel="icon" href="assets/brand.svg?v=3" type="image/svg+xml">
   <script src="theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=8">
+  <link rel="stylesheet" href="styles.css?v=9">
   <link rel="stylesheet" href="sidebar.css">
   <link rel="stylesheet" href="report.css">
   <link rel="stylesheet" href="profile.css">
   <link rel="stylesheet" href="composer.css">
   <link rel="stylesheet" href="privacy.css">
   <script src="privacy.js?v=4" defer></script>
-  <script src="app.js?v=25" defer></script>
+  <script src="app.js?v=28" defer></script>
   <script src="citation.js" defer></script>
   <script src="report.js" defer></script>
-  <script src="profile.js?v=3" defer></script>
+  <script src="profile.js?v=4" defer></script>
   <script src="rules.js" defer></script>
 </head>
 <body>
@@ -62,9 +62,6 @@
             <button type="button" id="open-account" aria-haspopup="dialog">
               <svg aria-hidden="true"><use href="#person"/></svg><span>Аккаунт</span>
             </button>
-            <button type="button" id="open-settings" aria-haspopup="dialog">
-              <svg aria-hidden="true"><use href="#settings"/></svg><span>Настройки</span>
-            </button>
             <button type="button" id="theme-toggle" aria-labelledby="theme-toggle-label" aria-describedby="theme-value" aria-pressed="false">
               <svg class="moon-icon" aria-hidden="true"><use href="#moon"/></svg><svg class="sun-icon" aria-hidden="true"><use href="#sun"/></svg>
               <span id="theme-toggle-label">Сменить тему</span><span class="theme-value" id="theme-value">Светлая</span>
@@ -104,7 +101,6 @@
               <svg aria-hidden="true"><use href="#file"/></svg>
               Загрузить полис
             </button>
-            <a href="demo.html#trial">Попробовать на примере</a>
             <p class="card-caption" id="upload-hint">PDF до 25 МБ · можно перетащить на кнопку</p>
             <p class="file-error" id="file-error" role="alert" hidden></p>
           </div>
@@ -198,7 +194,6 @@
       <input id="auth-password" type="password" minlength="8" maxlength="256" autocomplete="current-password" required>
       <p id="auth-error" role="alert"></p>
       <button class="primary dialog-submit" id="auth-submit" type="submit">Войти</button>
-      <a href="demo.html#trial">Войти в пробный аккаунт</a>
       <button class="dialog-submit" id="auth-switch" type="button">Нет аккаунта? Зарегистрироваться</button>
     </form>
   </dialog>
@@ -206,20 +201,6 @@
     <div class="dialog-heading"><h2 id="account-title">Личный кабинет</h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
     <p>Ваши чаты и документы сохраняются в аккаунте на сервере.</p>
     <button class="primary dialog-submit" id="logout" type="button">Выйти</button>
-  </dialog>
-
-  <dialog id="settings-dialog" aria-labelledby="settings-title">
-    <form method="dialog">
-      <div class="dialog-heading"><h2 id="settings-title">Настройки</h2><button class="icon-button dialog-close" type="button" aria-label="Закрыть"><svg><use href="#close"/></svg></button></div>
-      <label for="theme-preference">Тема сайта</label>
-      <select id="theme-preference" aria-describedby="theme-hint" autofocus>
-        <option value="light">Светлая</option>
-        <option value="dark">Тёмная</option>
-        <option value="system">Как в системе</option>
-      </select>
-      <p class="settings-hint" id="theme-hint">Тема применяется ко всем страницам сайта и сохраняется в этом браузере.</p>
-      <button class="primary dialog-submit" type="submit">Готово</button>
-    </form>
   </dialog>
 
   <dialog id="report-dialog" aria-labelledby="report-title">

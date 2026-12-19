@@ -32,12 +32,12 @@ from policy_analysis.agent.verdict_agent import TRUSTED_QUESTIONS, clarification
 from policy_analysis.citations import attach_citations
 from policy_analysis.conditions import read_case_facts
 from policy_analysis.models import Policy
-from policy_analysis.document_questions import answer_document_question
+from policy_analysis.document_questions import answer_document_question, deductible_excerpt, deductible_question
 from policy_analysis.agent.review import verify_model_answer
 from policy_analysis.agent.response_json import response_object
 from policy_analysis.pdf_ingestion import PdfInputError, read_policy_pdf_bytes
 from policy_analysis.profile import is_rules_document, non_personal_card, profile
-from policy_analysis.public_rules import dated_entry, exact_entry, registered_rules, with_rule_links
+from policy_analysis.public_rules import alfa_edition, alfa_rules, dated_entry, exact_entry, registered_rules, with_rule_links
 from policy_analysis.registry import matches_rule_edition, rule_reference
 from policy_analysis.retrieval import SUPPORTED_EVENTS, select_policy_clauses
 
@@ -215,7 +215,7 @@ def read_uploaded_policy(payload):
     except PdfInputError as error:
         if str(error).startswith("Для сканов"):
             raise RequestError(400, str(error)) from error
-        raise RequestError(400, "Не удалось прочитать PDF. Проверьте текстовый слой и защиту файла.") from error
+        raise RequestError(400, "Не удалось прочитать PDF. Загрузите исходный PDF от страховщика без пароля.") from error
     text = " ".join(page.text for page in policy.pages).lower()
     markers = re.findall(r"\b(?:страхов\w*|полис\w*|каско|осаго|дмс|покрыва\w*|франшиз\w*|застрахован\w*)", text)
     if len(markers) < 2 and not re.search(r"\b(?:каско|осаго|дмс)\b", text):
@@ -262,6 +262,11 @@ def read_linked_rules(policy, payload):
     if dated:
         edition = dated.edition
     if attachment is None:
+        if product == "dms" and (version := alfa_edition(policy)):
+            try:
+                return alfa_rules(version)
+            except (ValueError, httpx.HTTPError, OSError):
+                LOG.info("Официальная редакция ДМС недоступна или не подтверждена.")
         return registered_rules(policy, edition) if edition else None
     try:
         rules = read_uploaded_policy(attachment)
@@ -430,7 +435,7 @@ def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
         elif rules is not None:
             notice = "Применимость каждого общего исключения зависит от условий и выбранных рисков вашего полиса."
         elif not policy_only and rule_reference(policy)[0]:
-            notice = "Здесь показано то, что есть в полисе. Для списка по правилам нужна подтверждённая редакция."
+            notice = "Проверен только полис. Установить, какая редакция правил к нему относится, не удалось."
         return with_rule_links(exclusion_overview(policy, rules, source_heading=heading, notice=notice), rules)
     model = None
     policy = None
@@ -441,7 +446,18 @@ def analyze(payload, model_factory, *, policy_only=False, audit_enabled=True):
             scope = product_scope(policy)
         model = WebModel(model_factory())
         try:
-            event_id, search_query = classify_request(facts, model, product=scope[0] if scope else None)
+            if policy and deductible_question(facts):
+                if not non_personal_card(policy) and (excerpt := deductible_excerpt(policy)):
+                    return excerpt
+                event_id, search_query = "document_question", "франшиза размер вид порядок применения"
+            elif policy and re.fullmatch(
+                    r"(?:действует ли (?:мой )?полис (?:в|на) [а-яё -]+|"
+                    r"покрывается ли [а-яё -]{2,65}|что покрывается при [а-яё -]{2,65}|"
+                    r"сколько (?:дней|часов|времени) (?:есть )?на уведомление[^.!?]*)[?.!]*",
+                    facts.strip(), re.I):
+                event_id, search_query = "document_question", facts
+            else:
+                event_id, search_query = classify_request(facts, model, product=scope[0] if scope else None)
         except Exception as error:
             LOG.warning("Запрос не классифицирован: %s", type(error).__name__)
             if model.retryable:

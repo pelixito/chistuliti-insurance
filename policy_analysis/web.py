@@ -31,7 +31,6 @@ WEB_ROOT = RESOURCE_ROOT / "web"
 MAX_REQUEST_BYTES = 8 * ((MAX_PDF_BYTES + 2) // 3) + 32 * 1024
 RULES_INDEX = DEFAULT_INDEX
 STATIC_PATHS = frozenset({
-    "/demo.html", "/demo.js", "/demo.css",
     "/privacy.js", "/privacy.css",
     "/profile.css", "/report.css", "/report.js", "/profile.js", "/citation.js",
     "/index.html", "/workspace.html", "/draft.html",
@@ -267,7 +266,7 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                 except sqlite3.Error:
                     self.send_json(503, {"message": "Хранилище временно недоступно."})
                 return
-            if self.path not in ("/api/privacy", "/api/privacy/save", "/api/analyze", "/api/search-rules", "/api/page-text"):
+            if self.path not in ("/api/privacy", "/api/privacy/save", "/api/analyze", "/api/validate-pdf", "/api/search-rules", "/api/page-text"):
                 self.send_error(404)
                 return
             searching = self.path == "/api/search-rules"
@@ -278,11 +277,17 @@ def make_server(port=8765, *, model_factory=web_model, rules_index=RULES_INDEX, 
                     status = 200
                 else:
                     user = self.require_session()
-                    if self.path == "/api/page-text":
+                    if self.path in ("/api/page-text", "/api/validate-pdf"):
                         if not preview_slots.acquire(blocking=False):
                             raise RequestError(429, "Предпросмотр занят. Повторите чуть позже.")
                         try:
                             payload = self.read_request()
+                            if self.path == "/api/validate-pdf":
+                                if not isinstance(payload, dict):
+                                    raise RequestError(400, "Выберите PDF.")
+                                read_uploaded_policy(payload)
+                                self.send_json(200, {"ok": True})
+                                return
                             page = payload.get("page") if isinstance(payload, dict) else None
                             if type(page) is not int or page < 1:
                                 raise RequestError(400, "Некорректный номер страницы.")

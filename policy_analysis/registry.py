@@ -120,7 +120,7 @@ _PRODUCTS = {
         r"\bкаско\b|страховани[ея]\s+(?:автомобил\w+|средств\s+наземного\s+транспорта|транспортных\s+средств)",
         re.I,
     ),
-    "dms": re.compile(r"\bдмс\b|добровольн\w+\s+медицинск\w+\s+страховани\w*", re.I),
+    "dms": re.compile(r"\bдмс\b|добровольн\w+\s+(?:комплексн\w+\s+)?медицинск\w+\s+страховани\w*", re.I),
     "osago": re.compile(r"\bосаго\b|обязательн\w+\s+страховани\w+\s+гражданск\w+\s+ответственност\w*", re.I),
 }
 _PRODUCT_LINE = re.compile(
@@ -154,6 +154,8 @@ def document_identity(document: Policy) -> tuple[set[str], set[str]]:
                     title = " ".join(lines[position:position + 2])
                     found = {key for key, pattern in _PRODUCTS.items() if pattern.search(title)}
                 products.update(found)
+            if offer := re.search(r'полисом-офертой\s+ООО\s+«([^»]+)»,\s+именуемое в дальнейшем страховщик', line, re.I):
+                insurers.add(normalize_insurer(offer[1]))
             match = _INSURER.fullmatch(line)
             if match:
                 name = _OTHER_FIELD.split(match["name"], maxsplit=1)[0].rstrip(" .;")

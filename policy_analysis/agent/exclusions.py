@@ -200,23 +200,67 @@ def extract_exclusions(policy, rules=None):
     return list(unique.values())
 
 
+_PAYMENT_LIMIT = re.compile(
+    r"\b(?:страховщик освобождается от (?:обязанности (?:по )?)?выплат(?:ы|е|ить)"
+    r"|страховщик(?:у)? (?:вправе|имеет право|право) отказать в (?:страховой )?выплате"
+    r"|страховые выплаты (?:по нему )?не производятся)\b", re.I,
+)
+
+
+def _payment_limits(document, kind):
+    """Сохраняем условие целиком, включая оговорки и ссылки на обязанности сторон."""
+    for part in _blocks(document):
+        text = _text(part.text)
+        if not _PAYMENT_LIMIT.search(text):
+            continue
+        if not part.source.clause_number:
+            # На странице с продолжением пункта заголовок и соседние абзацы не нужны.
+            body = re.split(r"(?m)^\s*\d{1,4}\s*$", part.text, maxsplit=1)[-1]
+            for sentence in _sentences(body):
+                if _PAYMENT_LIMIT.search(_text(sentence)):
+                    part = replace(part, text=sentence.strip())
+                    text = _text(part.text)
+                    break
+            else:
+                continue
+        if (len(part.text) > 1600 or not text.endswith((".", ";", "!"))
+                or text.count("(") != text.count(")") or _PERSONAL_DATA.search(part.text)
+                or _PRIVATE.search(_ABBR.sub("", text))
+                or (_POINTER.search(text) and not re.search(r"\b(?:если|вследствие|при условии)\b", text, re.I))):
+            continue
+        yield {"text": text, "citations": [{"role": "basis", **_quote(part, document, {"document_kind": kind})}]}
+
+
 def exclusion_overview(policy, rules, *, source_heading, notice=""):
     """Build the overview from direct PDF excerpts, without inferring the outcome of an event."""
     rows = extract_exclusions(policy, rules)
-    if not rows:
-        message = "В доступных документах не удалось выделить явные исключения."
+    limits = {}
+    seen = {row["text"] for row in rows}
+    for document, kind in ((policy, "policy"), (rules, "rules")):
+        if document is not None:
+            for row in _payment_limits(document, kind):
+                if row["text"] not in seen:
+                    limits.setdefault(row["text"], row)
+    if not rows and not limits:
+        message = "В доступных документах не нашёл явных исключений или оснований для отказа в выплате. Это не означает, что покрыты все случаи."
         if notice:
             message += " " + notice
         return {"status": "insufficient_evidence", "verdict": None, "message": message, "exclusion_sources": []}
 
-    sections = ["В документах найдены следующие исключения."]
+    sections = ["В документах найдены следующие исключения." if rows else
+                "Явных исключений из покрытия не нашёл. В договоре есть условия, при которых выплату могут уменьшить или в ней отказать."]
     if notice:
         sections.append(notice)
     citations = []
     exclusion_sources = []
-    for kind, heading in (("policy", source_heading), ("rules", "В связанных правилах")):
+    for kind, heading, items in (
+        ("policy", source_heading, rows),
+        ("rules", "В связанных правилах", rows),
+        ("policy", source_heading + " · ограничения выплаты", limits.values()),
+        ("rules", "В связанных правилах · ограничения выплаты", limits.values()),
+    ):
         lines = []
-        for row in rows:
+        for row in items:
             if row["citations"][0]["source"]["document_kind"] != kind:
                 continue
             lines.append("- " + row["text"])

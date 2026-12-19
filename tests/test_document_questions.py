@@ -356,6 +356,23 @@ class ExclusionOverviewTests(unittest.TestCase):
         self.assertNotIn("В полисе", answer["message"])
         self.assertEqual(answer["citations"][0]["source"]["page"], 2)
 
+    def test_payment_restrictions_preserve_conditions_and_references(self):
+        policy = policy_with_pages("Договор страхования",
+            "2.12. Нарушение обязанности, предусмотренной п. 2.11, дает Страховщику право отказать "
+            "в выплате части возмещения, если он не мог уменьшить убытки.\n"
+            "2.14. Страховщик освобождается от выплаты частично, если не приняты меры, "
+            "предусмотренные в п.п. 2.12 и 2.13.\n"
+            "2.16. Если заявлено требование, Страховщик освобождается от выплаты возмещения.\n"
+            "2.17. Уплата неустойки не освобождает от исполнения обязательств.")
+        result = self.overview(policy)
+        self.assertEqual(result["status"], "answered")
+        self.assertIn("ограничения выплаты", result["message"])
+        self.assertEqual(result["exclusion_sources"], [[0], [1], [2]])
+        self.assertEqual([c["source"]["clause_number"] for c in result["citations"]], ["2.12", "2.14", "2.16"])
+        for citation in result["citations"]:
+            self.assertEqual(citation["source"]["page"], 2)
+            self.assertIn(citation["quote"], policy.pages[1].text)
+
     def test_no_explicit_exclusions_does_not_infer_coverage(self):
         answer = self.overview(policy_with_pages("Страховая сумма — 100 000 рублей."))
         self.assertEqual(answer["status"], "insufficient_evidence")
